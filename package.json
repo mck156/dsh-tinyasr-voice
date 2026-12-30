@@ -1,0 +1,50 @@
+{
+  "name": "dsh-tinyasr-speech",
+  "version": "0.1.0",
+  "description": "Local offline speech-to-text (TinyASR) provider for the DSH Voice input plugin.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "stt_worker.py",
+    "models_worker.py",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "THIRD-PARTY-NOTICES.md"
+  ],
+  "engines": {
+    "dsh": "^0.4.1-alpha.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mck156/dsh-tinyasr-speech.git"
+  },
+  "homepage": "https://github.com/mck156/dsh-tinyasr-speech#readme",
+  "bugs": {
+    "url": "https://github.com/mck156/dsh-tinyasr-speech/issues"
+  },
+  "author": "mck156"
+}
