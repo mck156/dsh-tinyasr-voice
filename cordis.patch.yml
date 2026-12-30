@@ -1,3 +1,3 @@
 - insert:
     - id: speech-to-text-tinyasr
-      name: dsh-tinyasr-speech
+      name: dsh-tinyasr-voice

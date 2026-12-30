@@ -1,5 +1,5 @@
 {
-  "name": "dsh-tinyasr-speech",
+  "name": "dsh-tinyasr-voice",
   "version": "0.1.0",
   "description": "Local offline speech-to-text (TinyASR) provider for the DSH Voice input plugin.",
   "license": "MIT",
@@ -40,11 +40,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/mck156/dsh-tinyasr-speech.git"
+    "url": "git+https://github.com/mck156/dsh-tinyasr-voice.git"
   },
-  "homepage": "https://github.com/mck156/dsh-tinyasr-speech#readme",
+  "homepage": "https://github.com/mck156/dsh-tinyasr-voice#readme",
   "bugs": {
-    "url": "https://github.com/mck156/dsh-tinyasr-speech/issues"
+    "url": "https://github.com/mck156/dsh-tinyasr-voice/issues"
   },
   "author": "mck156"
 }

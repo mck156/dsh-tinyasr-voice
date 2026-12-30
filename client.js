@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-tinyasr-speech',
+  id: 'dsh-tinyasr-voice',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -175,7 +175,7 @@ window.__ModuleLoader__.load({
         }
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
           name: 'plugins.bundle.config',
-          key: 'dsh-tinyasr-speech',
+          key: 'dsh-tinyasr-voice',
           locale: NS,
           inject: () => actions,
         }, ModelManager))

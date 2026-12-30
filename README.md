@@ -1,4 +1,4 @@
-# dsh-tinyasr-speech
+# dsh-tinyasr-voice
 
 DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https://github.com/dkaraush/tinyasr)（通过 Python 包 tinyasr-kit）接入 DSH 官方的 **Voice input（语音输入）** 插件，实现离线语音输入。不需要 Docker，不需要 MCP，不需要云服务。
 
@@ -26,8 +26,8 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https
 2. 获取本仓库到本地并进入仓库目录（仓库根目录就是插件包目录，含 `package.json`）：
 
    ```powershell
-   git clone https://github.com/mck156/dsh-tinyasr-speech.git
-   cd dsh-tinyasr-speech
+   git clone https://github.com/mck156/dsh-tinyasr-voice.git
+   cd dsh-tinyasr-voice
    ```
 
    也可以在 GitHub 页面点 **Code → Download ZIP** 后解压。
