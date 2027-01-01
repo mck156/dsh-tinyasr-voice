@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
     const LABELS = Object.fromEntries(LANGUAGES)
     const zh = {
       title: '语音识别模型',
-      hint: '模型只在点击“下载”后获取，不会在启动或识别时自动下载。语音输入的语言列表会保留本插件声明的全部语言类别（默认 10 种）；DSH 目前不支持把单个语言选项置灰，未下载的语言仍会出现在列表里。若选了未下载的语言，录音结束并转写时会被拒绝并提示先下载。首次下载任意语言会一并下载共用的 VAD、语种识别和分段模型。下载后请在语音输入里把“识别服务”选为 TinyASR。',
+      hint: '模型只在点击“下载”后获取，不会在启动或识别时自动下载。语音输入的语言列表会保留本插件声明的全部语言类别（默认 10 种）；DSH 目前不支持把单个语言选项置灰，未下载的语言仍会出现在列表里。选中未下载的语言时，TinyASR 不会再显示“已就绪”，而是提示需要先下载模型。首次下载任意语言会一并下载共用的 VAD、语种识别和分段模型。下载后请在语音输入里把“识别服务”选为 TinyASR。',
       sharedHint: '部分语言共用同一个模型文件：English / Русский、Español / Português、Français / Deutsch；卸载其中一个会同时删除共用它的语言模型，这些语言会一起变成未下载。',
       summary: '已下载 {downloaded} / {total} 个语言模型',
       downloaded: '已下载',
@@ -41,20 +41,20 @@ window.__ModuleLoader__.load({
       noneDownloaded: '还没有下载任何语言模型。下载一个语言并在语音输入的“识别服务”里选择 TinyASR 后即可使用。',
       loading: '正在读取模型状态…',
       voiceTitle: 'TinyASR 模型状态',
-      voiceHint: '语音输入的语言下拉会保留全部声明的语言类别（默认 10 种）。DSH 当前不支持把未下载的语言选项置灰，所以未下载的语言仍可选；若选中并录音，转写时会提示先下载模型。自动识别只会在已下载语言之间判断。请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 里下载或卸载模型。',
+      voiceHint: '语音输入的语言下拉会保留全部声明的语言类别（默认 10 种）。DSH 当前不支持把未下载的语言选项置灰，所以未下载的语言仍可选；选中未下载语言且识别服务是 TinyASR 时，官方卡片会提示“首次使用需要下载本地识别模型”，不再显示“已就绪”。自动识别只会在已下载语言之间判断。请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 里下载或卸载模型。',
       voiceSummary: '已下载 {downloaded} / {total}',
       voiceLoading: '正在读取 TinyASR 模型状态…',
       currentService: '当前识别服务：{provider}',
       currentLanguage: '当前识别语言：{language}',
       languageAuto: '自动识别',
       providerMismatch: '当前语音输入没有选择 TinyASR，下面的模型不会被使用。请在 插件（Plugins）→ 语音输入（Voice input）→ 识别服务 选择 TinyASR。',
-      languageMismatch: '当前识别语言 {language} 的模型未下载。录音结束并转写时会提示先下载；请在模型管理页下载，或改选已下载的语言。',
+      languageMismatch: '当前识别语言 {language} 的模型未下载，TinyASR 当前未就绪。请在模型管理页下载，或点击官方卡片里的准备按钮。',
       autoNoModels: '当前识别语言为自动识别，但还没有下载任何语言模型，自动识别暂时无法使用。',
       openModels: '打开模型管理',
     }
     const en = {
       title: 'Speech recognition models',
-      hint: 'Models are downloaded only when you click Download; they are never downloaded automatically at startup or during recognition. The Voice input language list keeps every language this plugin declares (10 by default); DSH does not currently support disabling individual language options, so undownloaded languages stay listed. Recording with one is rejected at transcription time with a request to download it first. Downloading any language also fetches the shared VAD, language-ID and paragraph models. After downloading, set Recognition service to TinyASR in Voice input.',
+      hint: 'Models are downloaded only when you click Download; they are never downloaded automatically at startup or during recognition. The Voice input language list keeps every language this plugin declares (10 by default); DSH does not currently support disabling individual language options, so undownloaded languages stay listed. Selecting an undownloaded language with TinyASR selected makes the official card ask to download the model instead of showing Ready. Downloading any language also fetches the shared VAD, language-ID and paragraph models. After downloading, set Recognition service to TinyASR in Voice input.',
       sharedHint: 'Some languages share one model file: English / Русский, Español / Português, Français / Deutsch. Removing one language deletes the shared file, so every language using it becomes undownloaded too.',
       summary: '{downloaded} / {total} language models downloaded',
       downloaded: 'Downloaded',
@@ -76,14 +76,14 @@ window.__ModuleLoader__.load({
       noneDownloaded: 'No language models downloaded yet. Download one and set Recognition service to TinyASR in Voice input to use it.',
       loading: 'Reading model status…',
       voiceTitle: 'TinyASR model status',
-      voiceHint: 'The Voice input language list keeps every language this plugin declares (10 by default). DSH does not currently support disabling individual options, so undownloaded languages remain selectable; recording with one reports at transcription time that its model must be downloaded first. Auto-detection chooses only among downloaded languages. Download or uninstall models in Plugins → TinyASR speech-to-text → Speech recognition models.',
+      voiceHint: 'The Voice input language list keeps every language this plugin declares (10 by default). DSH does not currently support disabling individual options, so undownloaded languages remain selectable; selecting one while TinyASR is the recognition service makes the official card show the first-use download prompt instead of Ready. Auto-detection chooses only among downloaded languages. Download or uninstall models in Plugins → TinyASR speech-to-text → Speech recognition models.',
       voiceSummary: '{downloaded} / {total} downloaded',
       voiceLoading: 'Reading TinyASR model status…',
       currentService: 'Current recognition service: {provider}',
       currentLanguage: 'Current recognition language: {language}',
       languageAuto: 'Auto-detect',
       providerMismatch: 'Voice input is not set to TinyASR, so the models below are not used. Open Plugins → Voice input → Recognition service and select TinyASR.',
-      languageMismatch: 'The model for the current recognition language, {language}, is not downloaded. A request to download it appears at transcription time; download it on the model page or choose a downloaded language.',
+      languageMismatch: 'The model for the current recognition language, {language}, is not downloaded, so TinyASR is not ready. Download it on the model page or use the preparation button on the official card.',
       autoNoModels: 'The current recognition language is Auto-detect, but no language models are downloaded, so auto-detection cannot be used yet.',
       openModels: 'Open model manager',
     }
@@ -92,12 +92,14 @@ window.__ModuleLoader__.load({
       return String(template).replace(/\{(\w+)\}/g, (_, key) => (key in values ? String(values[key]) : '{' + key + '}'))
     }
 
-    /** Download state travels in provider.downloadSources as model:<code> tokens (see index.js). */
+    /** The Host encodes the downloaded set by placing `auto` between downloaded and remaining languages. */
     function parseStatus(provider) {
-      const sources = provider && Array.isArray(provider.downloadSources) ? provider.downloadSources : []
-      const languages = sources.filter((item) => typeof item === 'string' && item.startsWith('model:')).map((item) => item.slice(6))
-      const error = sources.find((item) => typeof item === 'string' && item.startsWith('error:'))
-      return { languages, error: error ? error.slice(6) : '' }
+      const listed = provider && Array.isArray(provider.languages) ? provider.languages : []
+      const marker = listed.indexOf('auto')
+      const languages = marker > 0 ? listed.slice(0, marker) : []
+      const prep = provider && provider.preparation ? provider.preparation : null
+      const error = prep && prep.phase === 'failed' && typeof prep.message === 'string' ? prep.message : ''
+      return { languages, error }
     }
     function providerOf(catalog) {
       return catalog && Array.isArray(catalog.providers)
@@ -139,7 +141,7 @@ window.__ModuleLoader__.load({
       const status = parseStatus(provider)
       const downloaded = new Set(status.languages)
       const offeredCodes = provider && Array.isArray(provider.languages)
-        ? provider.languages.filter((code) => code !== 'auto')
+        ? LANGUAGES.map(([code]) => code).filter((code) => provider.languages.includes(code))
         : LANGUAGES.map(([code]) => code)
       const languages = offeredCodes.map((code) => [code, LABELS[code] || code])
       const prep = (provider && provider.preparation) || { phase: 'ready' }
@@ -248,7 +250,7 @@ window.__ModuleLoader__.load({
       const status = parseStatus(provider)
       const downloaded = new Set(status.languages)
       const offeredCodes = provider && Array.isArray(provider.languages)
-        ? provider.languages.filter((code) => code !== 'auto')
+        ? LANGUAGES.map(([code]) => code).filter((code) => provider.languages.includes(code))
         : LANGUAGES.map(([code]) => code)
       const languages = offeredCodes.map((code) => [code, LABELS[code] || code])
       const prep = (provider && provider.preparation) || { phase: 'ready' }
@@ -260,12 +262,13 @@ window.__ModuleLoader__.load({
       const selectedProviderName = selectedProvider ? selectedProvider.name : (selection ? selection.providerId : '')
       const selectedCode = selection ? selection.language : ''
       const selectedIsTiny = !!selection && selection.providerId === PROVIDER_ID
+      const selectedOffered = selectedIsTiny && offeredCodes.includes(selectedCode)
       const providerMismatch = !!selection && !selectedIsTiny
-      const selectedMissing = selectedIsTiny && selectedCode !== '' && selectedCode !== 'auto' && !downloaded.has(selectedCode)
+      const selectedMissing = selectedOffered && selectedCode !== 'auto' && !downloaded.has(selectedCode)
       const autoNoModels = selectedIsTiny && selectedCode === 'auto' && downloaded.size === 0
       const selectedLanguageLabel = selectedCode === 'auto'
         ? t('languageAuto')
-        : (LABELS[selectedCode] || selectedCode) + (selectedIsTiny && selectedCode !== '' ? ' · ' + (downloaded.has(selectedCode) ? t('downloaded') : t('notDownloaded')) : '')
+        : (LABELS[selectedCode] || selectedCode) + (selectedOffered ? ' · ' + (downloaded.has(selectedCode) ? t('downloaded') : t('notDownloaded')) : '')
 
       React.useEffect(() => {
         if (!activePhase) return undefined

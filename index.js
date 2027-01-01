@@ -16,7 +16,7 @@ const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000
 const STATUS_START = '<!-- tinyasr-status:start -->'
 const STATUS_END = '<!-- tinyasr-status:end -->'
 const LANGUAGE_LABELS = {
-  auto: '自动检测', zh: '中文', en: 'English', yue: '粤语', ja: '日本語', ko: '한국어',
+  auto: '自动识别', zh: '中文', en: 'English', yue: '粤语', ja: '日本語', ko: '한국어',
   es: 'Español', fr: 'Français', de: 'Deutsch', ru: 'Русский', pt: 'Português',
 }
 
@@ -43,10 +43,11 @@ function readNoteBase(file) {
 }
 
 /** Optional local feature: keep a status block at the top of noteFile while TinyASR is selected. */
-function downloadedFromSources(sources) {
-  return (Array.isArray(sources) ? sources : [])
-    .filter((item) => typeof item === 'string' && item.startsWith('model:'))
-    .map((item) => item.slice(6))
+function downloadedFromProvider(provider) {
+  // info.languages is ordered as [downloaded languages, auto, remaining languages] by this provider.
+  const languages = Array.isArray(provider?.languages) ? provider.languages : []
+  const marker = languages.indexOf('auto')
+  return marker > 0 ? languages.slice(0, marker) : []
 }
 
 function updateStatusNote(snapshot, file) {
@@ -56,9 +57,9 @@ function updateStatusNote(snapshot, file) {
   let next = base
   if (snapshot?.selection?.providerId === PROVIDER_ID) {
     const provider = (snapshot.providers || []).find((p) => p.id === PROVIDER_ID)
-    const language = LANGUAGE_LABELS[snapshot.selection.language] ?? snapshot.selection.language ?? '自动检测'
+    const language = LANGUAGE_LABELS[snapshot.selection.language] ?? snapshot.selection.language ?? '自动识别'
     const displayName = provider?.name || 'TinyASR'
-    const ready = downloadedFromSources(provider?.downloadSources).map((code) => LANGUAGE_LABELS[code] ?? code).join('、') || '（无，请在插件详情页下载）'
+    const ready = downloadedFromProvider(provider).map((code) => LANGUAGE_LABELS[code] ?? code).join('、') || '（无，请在插件详情页下载）'
     const body = [
       '> **当前语音识别：' + displayName + '（本地离线）** ｜ 识别语言：' + language,
       '> 已下载语言：' + ready,
@@ -146,7 +147,9 @@ export function apply(ctx, config = {}) {
   let unregister = null
   let registrationQueue = Promise.resolve()
   let activeDownload = null
-  let lastError = ''
+  let latestSelection = null
+  let selectionKey = ''
+  let initialStatusLoaded = false
   let prepState = { phase: 'checking', startedAt: Date.now() }
   const prepListeners = new Set()
 
@@ -160,15 +163,44 @@ export function apply(ctx, config = {}) {
     publishPreparation()
   }
 
-  // DSH's provider view has no per-language availability field. Keep every offered language in
-  // info.languages so the Voice input language menu keeps all categories, and carry the actually
-  // downloaded set in info.downloadSources as model:<code> tokens for our own model page. The
-  // official voice UI only renders downloadSources as a source picker while a provider can be
-  // prepared; our readiness invariant keeps that list empty in those phases.
-  function statusSources() {
-    const sources = downloaded.map((code) => 'model:' + code)
-    if (lastError) sources.push('error:' + lastError.replace(/\s+/g, ' ').slice(0, 300))
-    return sources
+  // DSH's provider view has no per-language availability field. The official Voice input language
+  // menu ignores provider language order (it renders a fixed preferred order), so this provider
+  // encodes its downloaded set as [downloaded..., 'auto', remaining...] in info.languages. Our own
+  // client and status note split at 'auto' to recover the set. This keeps all language categories
+  // in the official menu without putting internal markers in downloadSources.
+  function encodeLanguages() {
+    const ready = offered.filter((code) => downloaded.includes(code))
+    const rest = offered.filter((code) => !downloaded.includes(code))
+    return [...ready, 'auto', ...rest]
+  }
+
+  function phaseForSelection(selection) {
+    if (!selection || selection.providerId !== PROVIDER_ID) return downloaded.length > 0 ? 'ready' : 'unprepared'
+    const language = selection.language
+    if (!language || language === 'auto' || !offered.includes(language)) return downloaded.length > 0 ? 'ready' : 'unprepared'
+    return downloaded.includes(language) ? 'ready' : 'unprepared'
+  }
+
+  function currentSelection() {
+    try { return ctx.speechToText.snapshot().selection } catch { return latestSelection }
+  }
+
+  function applyReadyPhase() {
+    setPreparation({ phase: phaseForSelection(currentSelection()) })
+  }
+
+  function busyPhase() {
+    return ['checking', 'loading', 'waking', 'downloading', 'cancelling'].includes(prepState.phase)
+  }
+
+  function observeSelection(snapshot) {
+    const selection = snapshot?.selection
+    if (selection) latestSelection = selection
+    const key = selection ? JSON.stringify([selection.providerId, selection.language]) : ''
+    if (key === selectionKey) return
+    selectionKey = key
+    if (!initialStatusLoaded || activeDownload || busyPhase()) return
+    setPreparation({ phase: phaseForSelection(selection) })
   }
 
   function buildProvider() {
@@ -177,8 +209,7 @@ export function apply(ctx, config = {}) {
         id: PROVIDER_ID,
         name: 'TinyASR',
         location: 'host-local',
-        languages: ['auto', ...offered],
-        downloadSources: statusSources(),
+        languages: encodeLanguages(),
         setupEstimate: {
           recommendedDiskBytes: 500 * 1024 * 1024,
           expectedMemoryBytes: 256 * 1024 * 1024,
@@ -216,7 +247,7 @@ export function apply(ctx, config = {}) {
           }
           const started = Date.now()
           const child = spawn(python, [WORKER, input.language], {
-            env: { ...childEnv, TINYASR_LANGUAGES: downloaded.join(',') },
+            env: { ...childEnv, TINYASR_LANGUAGES: input.language === 'auto' ? downloaded.join(',') : input.language },
             stdio: ['pipe', 'pipe', 'pipe'],
             windowsHide: true,
           })
@@ -301,36 +332,26 @@ export function apply(ctx, config = {}) {
   }
 
   async function failPreparation(message) {
-    // A failed phase makes the official voice card show downloadSources as source choices. Only use
-    // that phase when nothing is downloaded, so the status tokens never leak into the official UI.
-    if (downloaded.length > 0) {
-      lastError = message
-      await refreshProvider()
-      setPreparation({ phase: 'ready' })
-    } else {
-      lastError = ''
-      await refreshProvider()
-      setPreparation({ phase: 'failed', message })
-    }
+    // A failed phase shows the error on the official preparation card. No download source
+    // choices appear because this provider deliberately exposes no downloadSources.
+    setPreparation({ phase: 'failed', message })
   }
 
   async function startPreparation(options) {
     if (disposed || activeDownload) return
     const source = options && typeof options.downloadSource === 'string' ? options.downloadSource : ''
     let targets, removing = false
-    const hadError = lastError
-    lastError = ''
     if (source === 'rescan') {
       setPreparation({ phase: 'checking', startedAt: Date.now() })
       try {
         downloaded = (await queryModelStatus()).languages
-        lastError = ''
+        initialStatusLoaded = true
         await refreshProvider()
       } catch (error) {
         if (!disposed) await failPreparation(error instanceof Error ? error.message : String(error))
         return
       }
-      if (!activeDownload) setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
+      if (!disposed && !activeDownload) applyReadyPhase()
       return
     }
     if (source.startsWith('remove:')) {
@@ -340,8 +361,7 @@ export function apply(ctx, config = {}) {
         return
       }
       if (!downloaded.includes(code)) {
-        if (hadError) await refreshProvider()
-        setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
+        applyReadyPhase()
         return
       }
       targets = [code]
@@ -354,18 +374,22 @@ export function apply(ctx, config = {}) {
       }
       targets = downloaded.includes(code) ? [] : [code]
     } else {
-      // Generic "Download and prepare" (Voice input page): only download the saved language, never everything.
-      let language = 'auto'
-      try { language = ctx.speechToText.snapshot().selection.language } catch {}
-      if (language !== 'auto' && offered.includes(language) && !downloaded.includes(language)) targets = [language]
-      else {
+      // Generic "Download and prepare" (Voice input page): download only the saved explicit
+      // language. In auto mode the provider can only recover if at least one model is downloaded.
+      const selection = currentSelection()
+      const language = selection?.language ?? 'auto'
+      if (language !== 'auto' && offered.includes(language) && !downloaded.includes(language)) {
+        targets = [language]
+      } else if (phaseForSelection(selection) === 'ready') {
+        applyReadyPhase()
+        return
+      } else {
         await failPreparation('请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 中下载语言模型。/ Open Plugins → TinyASR speech-to-text → Speech recognition models and download a language model.')
         return
       }
     }
     if (targets.length === 0) {
-      if (hadError) await refreshProvider()
-      setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
+      applyReadyPhase()
       return
     }
     const controller = new AbortController()
@@ -385,7 +409,7 @@ export function apply(ctx, config = {}) {
             if (result.code !== 0) throw new Error(result.stderr.trim().slice(0, 1000) || ('models_worker exited with code ' + result.code))
             const status = parseModelStatus(result.stdout, offered)
             downloaded = status.languages
-            lastError = ''
+            initialStatusLoaded = true
             await refreshProvider()
           } catch (error) {
             if (controller.signal.aborted) break
@@ -397,13 +421,16 @@ export function apply(ctx, config = {}) {
         if (activeDownload === entry) activeDownload = null
       }
       if (controller.signal.aborted) {
-        lastError = ''
         try {
           // A cancelled download or removal may already have changed the files; pick up the truth.
           downloaded = (await queryModelStatus()).languages
-        } catch {}
+          initialStatusLoaded = true
+        } catch (error) {
+          if (!disposed) await failPreparation(error instanceof Error ? error.message : String(error))
+          return
+        }
         await refreshProvider()
-        setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
+        if (!disposed) applyReadyPhase()
         return
       }
       if (failure) {
@@ -411,7 +438,7 @@ export function apply(ctx, config = {}) {
         return
       }
       await refreshProvider()
-      setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
+      if (!disposed) applyReadyPhase()
     })()
     entry.promise = task
     activeDownload = entry
@@ -420,24 +447,26 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => {
     unregister = ctx.speechToText.register(buildProvider())
     const lifetime = new AbortController()
-    if (noteFile) {
-      void (async () => {
-        try {
-          for await (const snapshot of ctx.speechToText.follow(lifetime.signal)) updateStatusNote(snapshot, noteFile)
-        } catch (error) {
-          if (!lifetime.signal.aborted) console.warn('[tinyasr-speech] status note watcher stopped:', error instanceof Error ? error.message : String(error))
+    void (async () => {
+      try {
+        for await (const snapshot of ctx.speechToText.follow(lifetime.signal)) {
+          observeSelection(snapshot)
+          updateStatusNote(snapshot, noteFile)
         }
-      })()
-    }
+      } catch (error) {
+        if (!lifetime.signal.aborted) console.warn('[tinyasr-speech] speech selection watcher stopped:', error instanceof Error ? error.message : String(error))
+      }
+    })()
     void (async () => {
       try {
         const status = await queryModelStatus()
         if (disposed) return
         downloaded = status.languages
+        initialStatusLoaded = true
         await refreshProvider()
-        if (!disposed && !activeDownload) setPreparation(downloaded.length ? { phase: 'ready' } : { phase: 'unprepared' })
+        if (!disposed && !activeDownload) applyReadyPhase()
       } catch (error) {
-        if (!disposed) setPreparation({ phase: 'failed', message: error instanceof Error ? error.message : String(error) })
+        if (!disposed && !activeDownload) await failPreparation(error instanceof Error ? error.message : String(error))
       }
     })()
     return async () => {
