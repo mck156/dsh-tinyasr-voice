@@ -105,7 +105,7 @@ window.__ModuleLoader__.load({
         : undefined
     }
 
-    function useCatalog(loadCatalog) {
+    function useCatalog(loadCatalog, subscribeCatalog) {
       const [catalog, setCatalog] = React.useState(null)
       const [error, setError] = React.useState('')
       const refresh = React.useCallback(async () => {
@@ -117,13 +117,20 @@ window.__ModuleLoader__.load({
           setError(failure && failure.message ? failure.message : String(failure))
         }
       }, [loadCatalog])
-      React.useEffect(() => { void refresh() }, [refresh])
+      React.useEffect(() => {
+        void refresh()
+        if (typeof subscribeCatalog !== 'function') return undefined
+        return subscribeCatalog(
+          (next) => { setCatalog(next); setError('') },
+          (failure) => { setError(failure && failure.message ? failure.message : String(failure)) },
+        )
+      }, [refresh, subscribeCatalog])
       return { catalog, error, refresh }
     }
 
     function ModelManager(props) {
       const t = props.t || ((key) => key)
-      const { catalog, error, refresh } = useCatalog(props.loadCatalog)
+      const { catalog, error, refresh } = useCatalog(props.loadCatalog, props.subscribeCatalog)
       const [actionError, setActionError] = React.useState('')
       const [busy, setBusy] = React.useState(false)
       const [confirming, setConfirming] = React.useState('')
@@ -234,7 +241,7 @@ window.__ModuleLoader__.load({
 
     function VoiceModelStatusBody(props) {
       const t = props.t || ((key) => key)
-      const { catalog, error, refresh } = useCatalog(props.loadCatalog)
+      const { catalog, error, refresh } = useCatalog(props.loadCatalog, props.subscribeCatalog)
       const [actionError, setActionError] = React.useState('')
       const [busy, setBusy] = React.useState(false)
       const provider = providerOf(catalog)
@@ -335,6 +342,43 @@ window.__ModuleLoader__.load({
           cancel: async () => {
             const result = await ctx.remote.speech.cancelPreparation(PROVIDER_ID)
             if (!result.ok) throw result.error
+          },
+          subscribeCatalog: (onCatalog, onError) => {
+            if (!ctx.remote || typeof ctx.remote.$stream !== 'function') return () => {}
+            let disposed = false
+            let stream = null
+            const fail = (failure) => {
+              if (!disposed && typeof onError === 'function') onError(failure)
+            }
+            try {
+              stream = ctx.remote.$stream({
+                name: 'TinyASR speech catalog',
+                open: (signal) => ctx.remote.speech.follow(signal),
+                ended: () => {
+                  const error = new Error('TinyASR speech catalog stream ended')
+                  error.code = 'gateway/carrier-lost'
+                  return error
+                },
+                carrierFailed: fail,
+              })
+              void (async () => {
+                try {
+                  for await (const item of stream) {
+                    if (disposed) break
+                    if (typeof onCatalog === 'function') onCatalog(item.value)
+                    item.accept()
+                  }
+                } catch (failure) {
+                  fail(failure)
+                }
+              })()
+            } catch (failure) {
+              fail(failure)
+            }
+            return () => {
+              disposed = true
+              try { if (stream && typeof stream.dispose === 'function') void stream.dispose() } catch {}
+            }
           },
           openModels: () => {
             try {
