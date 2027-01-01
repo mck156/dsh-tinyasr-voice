@@ -8,6 +8,7 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https
 - DSH 的语音输入目前是实验性功能，本插件依赖它的内部 `speechToText` 接口和 provider 契约；其它 DSH 版本（更老或更新）**未测试，可能不兼容**。
 - `package.json` 声明 `engines.dsh: ^0.4.1-alpha.1`（DSH 0.4.x 范围内允许加载），但只有 0.4.1-alpha.1 实测过。
 - 需要先启用 DSH 官方的 **Voice input** 插件（它提供语音输入界面和 `speechToText` 服务）。
+- **Windows x64 的固定语言识别默认使用随插件内置的原生 C worker**；自动识别、其它平台，以及原生 worker 不可用或运行失败时会回退到 Python worker。Python 仍然必需（模型扫描、下载和自动识别）。
 
 ## 前置条件
 
@@ -63,20 +64,24 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https
     modelDir: D:\tinyasr-models            # 模型缓存目录；默认 tinyasr-kit 的缓存目录
     # languages: [auto, zh, en]           # 只暴露部分语言（必须包含 auto）
     # noteFile: D:\...\README.md          # 可选：把“当前语音识别”状态块写到某个 Markdown 文件（作者自用功能，默认关闭）
+    # nativeWorker: false                  # 可选：关闭 Windows x64 固定语言的原生 C worker，改用 Python
 ```
 
 `noteFile` 是可选的本机提示功能：语音识别选 TinyASR 时在指定 Markdown 文件标题下插入状态块，切到其它识别服务或停用插件时自动移除。
 
+`nativeWorker` 只影响 Windows x64 的显式固定语言；自动识别始终使用 Python worker。设置 `nativeWorker: false` 或环境变量 `TINYASR_NATIVE_WORKER=0` 可以强制使用 Python；内置 C worker、DLL 或所需模型文件缺失，或原生 worker 运行失败时也会自动回退到 Python。`TINYASR_THREADS` 可设置识别线程数（默认 `min(4, CPU数)`）。
+
 ## 隐私
 
 - 录音和识别都在本机完成，音频不会上传。除首次下载模型外，识别过程不需要联网。
-- 插件只做一件事：在本机启动 Python worker 调用 tinyasr-kit；不启动服务器、不监听端口。
+- 插件只做一件事：在本机启动 worker（Windows x64 固定语言用内置 C worker，自动识别和回退用 Python worker）调用 tinyasr；不启动服务器、不监听端口。
 
 ## 资源开销
 
 - **空闲时**：不常驻 Python 进程，也不把语音模型留在内存里；模型文件留在磁盘上。DSH 进程里只有语言状态、识别目录订阅和可选的 noteFile 状态块。
-- **每次录音**：Host 启动一个独立的 Python worker，识别完就退出并释放进程内存；识别时默认最多使用 4 个 CPU 线程。
-- **固定语言**：只把该语言的模型交给 worker。实测（Windows、中文 5.5 秒样音、当前模型）实际执行识别的 worker 工作集峰值约 133 MB，私有内存约 125 MB；不同语言、音频长度和 CPU 会有差异。
+- **每次录音**：Host 启动一个独立 worker 进程，识别完就退出并释放进程内存；识别时默认最多使用 4 个 CPU 线程。
+- **固定语言**：只把该语言的模型交给 worker。Windows x64 使用内置 C worker：实测中文 5.5 秒样音工作集峰值约 **91 MB**（Python worker 约 132 MB），英文 2.2 秒约 **73 MB**（Python worker 约 115 MB），识别文本与 Python 一致。其它平台或设置 `nativeWorker: false` 时仍为 Python 数值；不同语言、音频长度和 CPU 会有差异。
+- **原生回退**：内置 C worker 不可用或运行失败时会自动用 Python 重试，此时内存为 Python 数值，日志里会有一条回退警告。
 - **自动识别**：模型按实际出现的语言按需加载，tinyasr-kit 默认最多同时缓存 4 个模型文件（每个约 50 MB 内存，上游估算），因此混合语言录音的内存会高于固定语言。worker 退出后全部释放。
 - **磁盘**：已下载的模型会一直保留在缓存目录；全部 10 种语言约 285 MiB。Windows 可能在进程退出后把模型文件留在可回收的文件缓存中，任务管理器里看到的缓存占用不等于插件进程常驻内存。
 - **并发**：每个同时进行的识别请求各有一个 worker，内存会随并发数增加。
@@ -88,6 +93,7 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https
 - 依赖 DSH 的实验性 speechToText 接口，DSH 升级后可能需要适配。
 - 同一句话内多语言混说不可靠；非上述 10 种语言默认不支持（增加新语言需要同时改插件的语言列表，并确认 tinyasr-kit 有对应模型；用 `config.languages` 只能裁掉已有语言）。
 - 语音输入回填只有文本，没有翻译、时间戳或说话人。
+- Windows x64 的固定语言默认用内置 C worker；自动识别、其它平台或 `nativeWorker: false` 时用 Python worker。原生 worker 只处理固定语言，不参与自动分段。
 - 受 DSH `0.4.1-alpha.1` 语音输入界面限制，无法把未下载的语言选项置灰或禁用；本插件保留全部语言类别，但 provider 的就绪状态会按当前所选语言计算（识别服务为 TinyASR 且选中未下载的明确语言时不再显示已就绪，而是提示需要下载模型）。
 - 语音输入的“自动（推荐）”不会自动选中第三方 provider TinyASR，需要在“识别服务”里手动选择 TinyASR。
 
@@ -98,13 +104,14 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https
 ## 许可证
 
 - 本插件代码：MIT（见 [LICENSE](LICENSE)）。
-- 第三方：tinyasr-kit（MIT）、tinyasr 及其模型（Apache-2.0）、NumPy（BSD-3-Clause）、PyAV（BSD-3-Clause）。详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+- 第三方：tinyasr-kit（MIT）、tinyasr 及其模型（Apache-2.0）、NumPy（BSD-3-Clause）、PyAV（BSD-3-Clause）；构建原生 worker 时使用了 TCC（LGPL-2.1，编译器不随插件提供）。详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 
 ## 文件结构
 
-- `index.js`：DSH Host 插件，向 `ctx.speechToText` 注册 `tinyasr-local`（显示名 TinyASR）；查询已下载模型、监听当前识别服务/语言并据此计算准备状态、按页面请求运行 `models_worker.py`（下载或卸载）、每次识别启动 `stt_worker.py`。已下载集合编码在 `info.languages` 中 `auto` 的位置（官方语言菜单按固定顺序渲染，因此显示不受影响）；固定语言只把该语言传给 worker，自动识别把全部已下载语言作为候选（模型按需加载，最多缓存 4 个）
+- `index.js`：DSH Host 插件，向 `ctx.speechToText` 注册 `tinyasr-local`（显示名 TinyASR）；查询已下载模型、监听当前识别服务/语言并据此计算准备状态、按页面请求运行 `models_worker.py`（下载或卸载）、每次识别启动 worker（Windows x64 固定语言优先内置 C worker，自动识别和回退用 `stt_worker.py`）。已下载集合编码在 `info.languages` 中 `auto` 的位置（官方语言菜单按固定顺序渲染，因此显示不受影响）；固定语言只把该语言传给 worker，自动识别把全部已下载语言作为候选（模型按需加载，最多缓存 4 个）
 - `client.js`：DSH Client 插件，注册到 `plugins.bundle.config`（插件详情页的“语音识别模型”列表，支持下载、取消、卸载模型）和 `plugins.detail.section`（官方 Voice input 详情页的“TinyASR 模型状态”，显示当前识别服务/语言和已下载集合），并通过现有 speech Remote 触发下载/卸载/取消/重新扫描，还可打开本插件的模型管理页
-- `stt_worker.py`：python worker，stdin 收 16 kHz 单声道 WAV，stdout 输出 JSON；只允许已下载语言，自动识别时按停顿分段判语种
-- `models_worker.py`：模型清单与下载/卸载 helper（`status` / `download <language>` / `remove <language>`）
+- `stt_worker.py`：Python worker（自动识别与原生回退），stdin 收 16 kHz 单声道 WAV，stdout 输出 JSON；只允许已下载语言，自动识别时按停顿分段判语种
+- `models_worker.py`：模型清单与下载/卸载 helper（`status` / `download <language>` / `remove <language>`）；`status` 还会返回原生 worker 需要的 DLL、VAD、段落模型和已解析的模型路径
+- `native/`：Windows x64 固定语言 C worker 的源码、预编译可执行文件、构建脚本和说明（见 `native/README.md`）
 - `cordis.patch.yml`：bundle patch，插入行 `speech-to-text-tinyasr`
 - `locale/`、`icon.svg`：插件显示名称/描述和图标

@@ -22,6 +22,7 @@ UI_LANGUAGES = ["zh", "en", "yue", "ja", "ko", "es", "fr", "de", "ru", "pt"]
 
 
 def main() -> int:
+    import tinyasr_kit
     from tinyasr_kit.downloads import default_model_dir
     from tinyasr_kit.languages import find_language
     from tinyasr_kit.models import (
@@ -54,7 +55,24 @@ def main() -> int:
             model_file = MODEL_FILES[code]
             if (cache_dir / model_file).exists() and ready_support:
                 languages.append(ui_code)
-        return {"languages": languages, "support": ready_support, "modelDir": str(model_dir)}
+        # The optional native worker needs the resolved language code (zh -> zh-Hans) and the
+        # actual files. Return them here so the Host does not duplicate tinyasr-kit's model
+        # manifest. The DLL stays in tinyasr-kit so both workers use the same version.
+        dll = pathlib.Path(tinyasr_kit.__file__).resolve().parent / "tinyasr.dll"
+        vad_path = cache_dir / VAD_FILE
+        paragraph_path = cache_dir / PARAGRAPH_FILE
+        models = {}
+        for ui_code in languages:
+            code = kit_code(ui_code)
+            if code is not None:
+                models[ui_code] = {"language": code, "model": str(cache_dir / MODEL_FILES[code])}
+        native = {
+            "dll": str(dll) if dll.is_file() else None,
+            "vad": str(vad_path) if vad_path.is_file() else None,
+            "paragraph": str(paragraph_path) if paragraph_path.is_file() else None,
+            "models": models,
+        }
+        return {"languages": languages, "support": ready_support, "modelDir": str(model_dir), "native": native}
 
     mode = sys.argv[1] if len(sys.argv) > 1 else "status"
     if mode == "status":

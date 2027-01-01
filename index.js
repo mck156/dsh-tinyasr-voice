@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const WORKER = join(HERE, 'stt_worker.py')
 const MODELS_WORKER = join(HERE, 'models_worker.py')
+const NATIVE_WORKER = join(HERE, 'native', 'win32-x64', 'tinyasr-worker.exe')
+const NATIVE_PLATFORM = process.platform === 'win32' && process.arch === 'x64'
 const PROVIDER_ID = 'tinyasr-local'
 const ALL_LANGUAGES = ['zh', 'en', 'yue', 'ja', 'ko', 'es', 'fr', 'de', 'ru', 'pt']
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024
@@ -126,7 +128,81 @@ function parseModelStatus(stdout, offered) {
   const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? ''
   const parsed = JSON.parse(line)
   const languages = Array.isArray(parsed.languages) ? parsed.languages.filter((code) => offered.includes(code)) : []
-  return { languages, support: Boolean(parsed.support) }
+  const nativeRaw = parsed.native && typeof parsed.native === 'object' ? parsed.native : null
+  const nativeModels = {}
+  if (nativeRaw?.models && typeof nativeRaw.models === 'object') {
+    for (const code of offered) {
+      const model = nativeRaw.models[code]
+      if (model && typeof model.language === 'string' && model.language && typeof model.model === 'string' && model.model) {
+        nativeModels[code] = { language: model.language, model: model.model }
+      }
+    }
+  }
+  const native = nativeRaw ? {
+    dll: typeof nativeRaw.dll === 'string' ? nativeRaw.dll : '',
+    vad: typeof nativeRaw.vad === 'string' ? nativeRaw.vad : '',
+    paragraph: typeof nativeRaw.paragraph === 'string' ? nativeRaw.paragraph : '',
+    models: nativeModels,
+  } : null
+  return { languages, support: Boolean(parsed.support), native }
+}
+
+function parseTranscription(stdout, audioLength) {
+  const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? ''
+  try {
+    const parsed = JSON.parse(line)
+    const text = typeof parsed.text === 'string' ? parsed.text : ''
+    const audioSeconds = Number(parsed.audio_seconds)
+    return {
+      text,
+      audioSeconds: Number.isFinite(audioSeconds) && audioSeconds > 0 ? audioSeconds : Math.max(0, (audioLength - 44) / 32000),
+    }
+  } catch (error) {
+    throw new Error('tinyasr worker returned invalid output (' + error.message + '): ' + stdout.trim().slice(0, 500))
+  }
+}
+
+function runTranscription(command, args, env, audio, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason ?? new Error('Aborted')); return }
+    const child = spawn(command, args, { env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const finish = (fn) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      fn()
+    }
+    const onAbort = () => {
+      try { child.kill() } catch {}
+      finish(() => reject(signal.reason ?? new Error('Aborted')))
+    }
+    const timer = setTimeout(() => {
+      try { child.kill() } catch {}
+      const error = new Error('tinyasr worker timed out')
+      error.tinyasrTimeout = true
+      finish(() => reject(error))
+    }, TIMEOUT_MS)
+    signal.addEventListener('abort', onAbort, { once: true })
+    child.stdout.setEncoding('utf8')
+    child.stderr.setEncoding('utf8')
+    child.stdout.on('data', (chunk) => { stdout += chunk })
+    child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk })
+    child.on('error', (error) => finish(() => reject(error)))
+    child.on('close', (code) => finish(() => {
+      if (signal.aborted) { reject(signal.reason ?? new Error('Aborted')); return }
+      if (code !== 0) {
+        reject(new Error('tinyasr worker exited with code ' + code + ': ' + (stderr.trim().slice(0, 2000) || 'no diagnostics')))
+        return
+      }
+      try { resolve(parseTranscription(stdout, audio.length)) } catch (error) { reject(error) }
+    }))
+    child.stdin.on('error', () => {})
+    child.stdin.end(audio)
+  })
 }
 
 export function apply(ctx, config = {}) {
@@ -136,6 +212,9 @@ export function apply(ctx, config = {}) {
   const modelDir = typeof config.modelDir === 'string' && config.modelDir.trim()
     ? config.modelDir.trim()
     : (process.env.TINYASR_MODEL_DIR || '')
+  const nativeDisabled = config.nativeWorker === false || config.nativeWorker === 'false'
+    || process.env.TINYASR_NATIVE_WORKER === '0'
+  const nativeAllowed = NATIVE_PLATFORM && !nativeDisabled
   const noteFile = typeof config.noteFile === 'string' ? config.noteFile.trim() : ''
   const requested = Array.isArray(config.languages) && config.languages.length ? config.languages : ALL_LANGUAGES
   const offered = [...new Set(requested.filter((code) => typeof code === 'string' && ALL_LANGUAGES.includes(code)))]
@@ -147,6 +226,7 @@ export function apply(ctx, config = {}) {
   }
 
   let downloaded = []
+  let nativeInfo = null
   let disposed = false
   let unregister = null
   let registrationQueue = Promise.resolve()
@@ -191,6 +271,33 @@ export function apply(ctx, config = {}) {
 
   function applyReadyPhase() {
     setPreparation({ phase: phaseForSelection(currentSelection()) })
+  }
+
+  function applyModelStatus(status) {
+    downloaded = status.languages
+    nativeInfo = status.native
+    initialStatusLoaded = true
+  }
+
+  // Use the native C worker only when both the bundled executable and every file it needs are
+  // present. Anything missing (other platforms, no DLL/model, opt-out) keeps the Python path.
+  function nativePlan(language) {
+    if (!nativeAllowed || !language || language === 'auto' || !nativeInfo) return null
+    const model = nativeInfo.models?.[language]
+    if (!model || !nativeInfo.dll || !nativeInfo.vad) return null
+    if (!existsSync(NATIVE_WORKER) || !existsSync(nativeInfo.dll) || !existsSync(nativeInfo.vad) || !existsSync(model.model)) return null
+    return {
+      language: model.language,
+      model: model.model,
+      vad: nativeInfo.vad,
+      paragraph: nativeInfo.paragraph && existsSync(nativeInfo.paragraph) ? nativeInfo.paragraph : '',
+      dll: nativeInfo.dll,
+    }
+  }
+
+  function nativeThreads() {
+    const value = String(process.env.TINYASR_THREADS ?? '').trim()
+    return /^[1-9]\d*$/.test(value) ? value : ''
   }
 
   function busyPhase() {
@@ -238,75 +345,37 @@ export function apply(ctx, config = {}) {
           return cancelPreparation()
         },
       },
-      transcribe(input, signal) {
-        return new Promise((resolve, reject) => {
-          if (signal.aborted) { reject(signal.reason ?? new Error('Aborted')); return }
-          if (input.audio.byteLength > MAX_UPLOAD_BYTES) { reject(new Error('Recording is too large for the tinyasr worker')); return }
-          if (downloaded.length === 0) {
-            reject(new Error('TinyASR 模型还没有下载。请到 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 下载。/ No TinyASR models are downloaded. Open Plugins → TinyASR speech-to-text → Speech recognition models to download.'))
-            return
+      async transcribe(input, signal) {
+        if (signal.aborted) throw signal.reason ?? new Error('Aborted')
+        if (input.audio.byteLength > MAX_UPLOAD_BYTES) throw new Error('Recording is too large for the tinyasr worker')
+        if (downloaded.length === 0) {
+          throw new Error('TinyASR 模型还没有下载。请到 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 下载。/ No TinyASR models are downloaded. Open Plugins → TinyASR speech-to-text → Speech recognition models to download.')
+        }
+        if (input.language && input.language !== 'auto' && !downloaded.includes(input.language)) {
+          const labelZh = LANGUAGE_LABELS[input.language] ?? input.language
+          const labelEn = LANGUAGE_LABELS_EN[input.language] ?? input.language
+          throw new Error('TinyASR 的 ' + labelZh + ' 模型未下载，请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 下载后再用。/ The ' + labelEn + ' model for TinyASR is not downloaded. Download it in Plugins → TinyASR speech-to-text → Speech recognition models.')
+        }
+        const started = Date.now()
+        const audio = Buffer.from(input.audio.buffer, input.audio.byteOffset, input.audio.byteLength)
+        const native = nativePlan(input.language)
+        if (native) {
+          const args = [native.language, native.model, native.vad, native.paragraph || '-']
+          const threads = nativeThreads()
+          if (threads) args.push(threads)
+          try {
+            const result = await runTranscription(NATIVE_WORKER, args, { ...childEnv, TINYASR_DLL: native.dll }, audio, signal)
+            return { ...result, inferenceSeconds: (Date.now() - started) / 1000 }
+          } catch (error) {
+            if (signal.aborted || error?.tinyasrTimeout) throw error
+            console.warn('[tinyasr-speech] native worker failed; falling back to Python:', error instanceof Error ? error.message : String(error))
           }
-          if (input.language && input.language !== 'auto' && !downloaded.includes(input.language)) {
-            const labelZh = LANGUAGE_LABELS[input.language] ?? input.language
-            const labelEn = LANGUAGE_LABELS_EN[input.language] ?? input.language
-            reject(new Error('TinyASR 的 ' + labelZh + ' 模型未下载，请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 下载后再用。/ The ' + labelEn + ' model for TinyASR is not downloaded. Download it in Plugins → TinyASR speech-to-text → Speech recognition models.'))
-            return
-          }
-          const started = Date.now()
-          const child = spawn(python, [WORKER, input.language], {
-            env: { ...childEnv, TINYASR_LANGUAGES: input.language === 'auto' ? downloaded.join(',') : input.language },
-            stdio: ['pipe', 'pipe', 'pipe'],
-            windowsHide: true,
-          })
-          let stdout = ''
-          let stderr = ''
-          let settled = false
-          const finish = (fn) => {
-            if (settled) return
-            settled = true
-            clearTimeout(timer)
-            signal.removeEventListener('abort', onAbort)
-            fn()
-          }
-          const onAbort = () => {
-            try { child.kill() } catch {}
-            finish(() => reject(signal.reason ?? new Error('Aborted')))
-          }
-          const timer = setTimeout(() => {
-            try { child.kill() } catch {}
-            finish(() => reject(new Error('tinyasr worker timed out')))
-          }, TIMEOUT_MS)
-          signal.addEventListener('abort', onAbort, { once: true })
-          child.stdout.setEncoding('utf8')
-          child.stderr.setEncoding('utf8')
-          child.stdout.on('data', (chunk) => { stdout += chunk })
-          child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk })
-          child.on('error', (error) => finish(() => reject(error)))
-          child.on('close', (code) => {
-            finish(() => {
-              if (signal.aborted) { reject(signal.reason ?? new Error('Aborted')); return }
-              if (code !== 0) {
-                reject(new Error('tinyasr worker exited with code ' + code + ': ' + (stderr.trim().slice(0, 2000) || 'no diagnostics')))
-                return
-              }
-              try {
-                const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? ''
-                const parsed = JSON.parse(line)
-                const text = typeof parsed.text === 'string' ? parsed.text : ''
-                const audioSeconds = Number(parsed.audio_seconds)
-                resolve({
-                  text,
-                  audioSeconds: Number.isFinite(audioSeconds) && audioSeconds > 0 ? audioSeconds : Math.max(0, (input.audio.byteLength - 44) / 32000),
-                  inferenceSeconds: (Date.now() - started) / 1000,
-                })
-              } catch (error) {
-                reject(new Error('tinyasr worker returned invalid output (' + error.message + '): ' + stdout.trim().slice(0, 500)))
-              }
-            })
-          })
-          child.stdin.on('error', () => {})
-          child.stdin.end(Buffer.from(input.audio.buffer, input.audio.byteOffset, input.audio.byteLength))
-        })
+        }
+        const result = await runTranscription(python, [WORKER, input.language], {
+          ...childEnv,
+          TINYASR_LANGUAGES: input.language === 'auto' ? downloaded.join(',') : input.language,
+        }, audio, signal)
+        return { ...result, inferenceSeconds: (Date.now() - started) / 1000 }
       },
     }
   }
@@ -351,8 +420,7 @@ export function apply(ctx, config = {}) {
     if (source === 'rescan') {
       setPreparation({ phase: 'checking', startedAt: Date.now() })
       try {
-        downloaded = (await queryModelStatus()).languages
-        initialStatusLoaded = true
+        applyModelStatus(await queryModelStatus())
         await refreshProvider()
       } catch (error) {
         if (!disposed) await failPreparation(error instanceof Error ? error.message : String(error))
@@ -414,9 +482,7 @@ export function apply(ctx, config = {}) {
               timeoutMs: removing ? STATUS_TIMEOUT_MS : DOWNLOAD_TIMEOUT_MS,
             })
             if (result.code !== 0) throw new Error(result.stderr.trim().slice(0, 1000) || ('models_worker exited with code ' + result.code))
-            const status = parseModelStatus(result.stdout, offered)
-            downloaded = status.languages
-            initialStatusLoaded = true
+            applyModelStatus(parseModelStatus(result.stdout, offered))
             await refreshProvider()
           } catch (error) {
             if (controller.signal.aborted) break
@@ -430,8 +496,7 @@ export function apply(ctx, config = {}) {
       if (controller.signal.aborted) {
         try {
           // A cancelled download or removal may already have changed the files; pick up the truth.
-          downloaded = (await queryModelStatus()).languages
-          initialStatusLoaded = true
+          applyModelStatus(await queryModelStatus())
         } catch (error) {
           if (!disposed) await failPreparation(error instanceof Error ? error.message : String(error))
           return
@@ -468,8 +533,7 @@ export function apply(ctx, config = {}) {
       try {
         const status = await queryModelStatus()
         if (disposed) return
-        downloaded = status.languages
-        initialStatusLoaded = true
+        applyModelStatus(status)
         await refreshProvider()
         if (!disposed && !activeDownload) applyReadyPhase()
       } catch (error) {
