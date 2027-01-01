@@ -60,6 +60,7 @@ def main() -> int:
         # manifest. The DLL stays in tinyasr-kit so both workers use the same version.
         dll = pathlib.Path(tinyasr_kit.__file__).resolve().parent / "tinyasr.dll"
         vad_path = cache_dir / VAD_FILE
+        language_id_path = cache_dir / LANGUAGE_ID_FILE
         paragraph_path = cache_dir / PARAGRAPH_FILE
         models = {}
         for ui_code in languages:
@@ -69,6 +70,7 @@ def main() -> int:
         native = {
             "dll": str(dll) if dll.is_file() else None,
             "vad": str(vad_path) if vad_path.is_file() else None,
+            "languageId": str(language_id_path) if language_id_path.is_file() else None,
             "paragraph": str(paragraph_path) if paragraph_path.is_file() else None,
             "models": models,
         }

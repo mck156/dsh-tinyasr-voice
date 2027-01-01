@@ -1,6 +1,7 @@
 /** DSH Host plugin: register a local tinyasr recognizer with speechToText. */
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -8,6 +9,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const WORKER = join(HERE, 'stt_worker.py')
 const MODELS_WORKER = join(HERE, 'models_worker.py')
 const NATIVE_WORKER = join(HERE, 'native', 'win32-x64', 'tinyasr-worker.exe')
+const NATIVE_AUTO_WORKER = join(HERE, 'native', 'win32-x64', 'tinyasr-worker-auto.exe')
 const NATIVE_PLATFORM = process.platform === 'win32' && process.arch === 'x64'
 const PROVIDER_ID = 'tinyasr-local'
 const ALL_LANGUAGES = ['zh', 'en', 'yue', 'ja', 'ko', 'es', 'fr', 'de', 'ru', 'pt']
@@ -141,6 +143,7 @@ function parseModelStatus(stdout, offered) {
   const native = nativeRaw ? {
     dll: typeof nativeRaw.dll === 'string' ? nativeRaw.dll : '',
     vad: typeof nativeRaw.vad === 'string' ? nativeRaw.vad : '',
+    languageId: typeof nativeRaw.languageId === 'string' ? nativeRaw.languageId : '',
     paragraph: typeof nativeRaw.paragraph === 'string' ? nativeRaw.paragraph : '',
     models: nativeModels,
   } : null
@@ -215,6 +218,12 @@ export function apply(ctx, config = {}) {
   const nativeDisabled = config.nativeWorker === false || config.nativeWorker === 'false'
     || process.env.TINYASR_NATIVE_WORKER === '0'
   const nativeAllowed = NATIVE_PLATFORM && !nativeDisabled
+  const nativeAutoModelsRaw = config.nativeAutoModels !== undefined && config.nativeAutoModels !== null && config.nativeAutoModels !== ''
+    ? config.nativeAutoModels
+    : (process.env.TINYASR_NATIVE_AUTO_MODELS ?? '1')
+  const nativeAutoModelsValue = Number.parseInt(String(nativeAutoModelsRaw), 10)
+  const nativeAutoModels = Number.isFinite(nativeAutoModelsValue) ? Math.min(4, Math.max(1, nativeAutoModelsValue)) : 1
+  const nativeDefaultThreads = String(Math.min(4, Math.max(1, cpus().length || 1)))
   const noteFile = typeof config.noteFile === 'string' ? config.noteFile.trim() : ''
   const requested = Array.isArray(config.languages) && config.languages.length ? config.languages : ALL_LANGUAGES
   const offered = [...new Set(requested.filter((code) => typeof code === 'string' && ALL_LANGUAGES.includes(code)))]
@@ -279,19 +288,42 @@ export function apply(ctx, config = {}) {
     initialStatusLoaded = true
   }
 
-  // Use the native C worker only when both the bundled executable and every file it needs are
+  // Use the native C workers only when the bundled executable and every file they need are
   // present. Anything missing (other platforms, no DLL/model, opt-out) keeps the Python path.
-  function nativePlan(language) {
+  function nativeInvocation(language) {
     if (!nativeAllowed || !language || language === 'auto' || !nativeInfo) return null
     const model = nativeInfo.models?.[language]
     if (!model || !nativeInfo.dll || !nativeInfo.vad) return null
     if (!existsSync(NATIVE_WORKER) || !existsSync(nativeInfo.dll) || !existsSync(nativeInfo.vad) || !existsSync(model.model)) return null
+    const args = [
+      model.language,
+      model.model,
+      nativeInfo.vad,
+      nativeInfo.paragraph && existsSync(nativeInfo.paragraph) ? nativeInfo.paragraph : '-',
+    ]
+    const threads = nativeThreads()
+    if (threads) args.push(threads)
+    return { executable: NATIVE_WORKER, args, env: { TINYASR_DLL: nativeInfo.dll } }
+  }
+
+  function nativeAutoInvocation() {
+    if (!nativeAllowed || !nativeInfo) return null
+    if (!nativeInfo.dll || !nativeInfo.vad || !nativeInfo.languageId) return null
+    if (!existsSync(NATIVE_AUTO_WORKER) || !existsSync(nativeInfo.dll) || !existsSync(nativeInfo.vad) || !existsSync(nativeInfo.languageId)) return null
+    const parts = []
+    for (const code of ALL_LANGUAGES) {
+      if (!downloaded.includes(code)) continue
+      const model = nativeInfo.models?.[code]
+      if (!model || !existsSync(model.model)) return null
+      parts.push(model.language, model.model)
+    }
+    if (parts.length === 0) return null
+    const threads = nativeThreads() || nativeDefaultThreads
+    const paragraph = nativeInfo.paragraph && existsSync(nativeInfo.paragraph) ? nativeInfo.paragraph : '-'
     return {
-      language: model.language,
-      model: model.model,
-      vad: nativeInfo.vad,
-      paragraph: nativeInfo.paragraph && existsSync(nativeInfo.paragraph) ? nativeInfo.paragraph : '',
-      dll: nativeInfo.dll,
+      executable: NATIVE_AUTO_WORKER,
+      args: [nativeInfo.vad, nativeInfo.languageId, paragraph, threads, ...parts],
+      env: { TINYASR_DLL: nativeInfo.dll, TINYASR_MAX_MODELS: String(nativeAutoModels) },
     }
   }
 
@@ -358,13 +390,10 @@ export function apply(ctx, config = {}) {
         }
         const started = Date.now()
         const audio = Buffer.from(input.audio.buffer, input.audio.byteOffset, input.audio.byteLength)
-        const native = nativePlan(input.language)
+        const native = input.language === 'auto' ? nativeAutoInvocation() : nativeInvocation(input.language)
         if (native) {
-          const args = [native.language, native.model, native.vad, native.paragraph || '-']
-          const threads = nativeThreads()
-          if (threads) args.push(threads)
           try {
-            const result = await runTranscription(NATIVE_WORKER, args, { ...childEnv, TINYASR_DLL: native.dll }, audio, signal)
+            const result = await runTranscription(native.executable, native.args, { ...childEnv, ...native.env }, audio, signal)
             return { ...result, inferenceSeconds: (Date.now() - started) / 1000 }
           } catch (error) {
             if (signal.aborted || error?.tinyasrTimeout) throw error

@@ -1,6 +1,6 @@
 {
   "name": "dsh-tinyasr-voice",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Local offline speech-to-text (TinyASR) provider for the DSH Voice input plugin.",
   "license": "MIT",
   "type": "module",
