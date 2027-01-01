@@ -5,6 +5,13 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const NS = 'tinyasrSpeech'
     const PROVIDER_ID = 'tinyasr-local'
+    const VOICE_BUNDLE = '@deepseek-ai/dsh-experimental-voice-input-bundle'
+    const BUNDLE_ID = 'dsh-tinyasr-voice'
+    const SHARED_WITH = {
+      en: ['ru'], ru: ['en'],
+      es: ['pt'], pt: ['es'],
+      fr: ['de'], de: ['fr'],
+    }
     const LANGUAGES = [
       ['zh', '中文'], ['en', 'English'], ['yue', '粤语'], ['ja', '日本語'], ['ko', '한국어'],
       ['es', 'Español'], ['fr', 'Français'], ['de', 'Deutsch'], ['ru', 'Русский'], ['pt', 'Português'],
@@ -12,69 +19,125 @@ window.__ModuleLoader__.load({
     const LABELS = Object.fromEntries(LANGUAGES)
     const zh = {
       title: '语音识别模型',
-      hint: '模型只在点击“下载”后获取，不会在识别时自动下载。未下载的语言不会出现在 Voice input 的识别语言列表里；自动检测也只在已下载的语言之间判断。首次下载任意语言会一并下载共用的 VAD、语种识别和分段模型。',
+      hint: '模型只在点击“下载”后获取，不会在启动或识别时自动下载。语音输入的语言列表会保留本插件声明的全部语言类别（默认 10 种）；DSH 目前不支持把单个语言选项置灰，未下载的语言仍会出现在列表里。若选了未下载的语言，录音结束并转写时会被拒绝并提示先下载。首次下载任意语言会一并下载共用的 VAD、语种识别和分段模型。下载后请在语音输入里把“识别服务”选为 TinyASR。',
+      sharedHint: '部分语言共用同一个模型文件：English / Русский、Español / Português、Français / Deutsch；卸载其中一个会同时删除共用它的语言模型，这些语言会一起变成未下载。',
       summary: '已下载 {downloaded} / {total} 个语言模型',
       downloaded: '已下载',
       notDownloaded: '未下载',
       download: '下载',
       downloadingShort: '下载中…',
       downloading: '正在下载：{language}',
+      remove: '卸载模型',
+      confirmRemove: '确认卸载 {language}？',
+      confirmRemoveShared: '确认卸载 {language}？它与 {partners} 共用模型，卸载后这些语言都会变成未下载。',
+      removeConfirm: '卸载',
+      removing: '正在卸载…',
+      busy: '处理中…',
       cancel: '取消',
       reload: '刷新',
-      failed: '下载失败：{message}',
+      failed: '操作失败：{message}',
       noProvider: '找不到 TinyASR provider（请确认官方 Voice input 插件已启用）。',
       loadFailed: '读取模型状态失败：{message}',
-      noneDownloaded: '还没有下载任何语言模型。下载一个语言后即可在语音输入里选择它。',
+      noneDownloaded: '还没有下载任何语言模型。下载一个语言并在语音输入的“识别服务”里选择 TinyASR 后即可使用。',
       loading: '正在读取模型状态…',
+      voiceTitle: 'TinyASR 模型状态',
+      voiceHint: '语音输入的语言下拉会保留全部声明的语言类别（默认 10 种）。DSH 当前不支持把未下载的语言选项置灰，所以未下载的语言仍可选；若选中并录音，转写时会提示先下载模型。自动识别只会在已下载语言之间判断。请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 里下载或卸载模型。',
+      voiceSummary: '已下载 {downloaded} / {total}',
+      voiceLoading: '正在读取 TinyASR 模型状态…',
+      currentService: '当前识别服务：{provider}',
+      currentLanguage: '当前识别语言：{language}',
+      languageAuto: '自动识别',
+      providerMismatch: '当前语音输入没有选择 TinyASR，下面的模型不会被使用。请在 插件（Plugins）→ 语音输入（Voice input）→ 识别服务 选择 TinyASR。',
+      languageMismatch: '当前识别语言 {language} 的模型未下载。录音结束并转写时会提示先下载；请在模型管理页下载，或改选已下载的语言。',
+      autoNoModels: '当前识别语言为自动识别，但还没有下载任何语言模型，自动识别暂时无法使用。',
+      openModels: '打开模型管理',
     }
     const en = {
       title: 'Speech recognition models',
-      hint: 'Models are downloaded only when you click Download; recognition never downloads them automatically. Languages without a model are not offered in Voice input, and auto-detection only chooses among downloaded languages. Downloading any language also fetches the shared VAD, language-ID and paragraph models.',
+      hint: 'Models are downloaded only when you click Download; they are never downloaded automatically at startup or during recognition. The Voice input language list keeps every language this plugin declares (10 by default); DSH does not currently support disabling individual language options, so undownloaded languages stay listed. Recording with one is rejected at transcription time with a request to download it first. Downloading any language also fetches the shared VAD, language-ID and paragraph models. After downloading, set Recognition service to TinyASR in Voice input.',
+      sharedHint: 'Some languages share one model file: English / Русский, Español / Português, Français / Deutsch. Removing one language deletes the shared file, so every language using it becomes undownloaded too.',
       summary: '{downloaded} / {total} language models downloaded',
       downloaded: 'Downloaded',
       notDownloaded: 'Not downloaded',
       download: 'Download',
       downloadingShort: 'Downloading…',
       downloading: 'Downloading: {language}',
+      remove: 'Uninstall model',
+      confirmRemove: 'Uninstall {language}?',
+      confirmRemoveShared: 'Uninstall {language}? It shares its model with {partners}; uninstalling makes all of them unavailable.',
+      removeConfirm: 'Uninstall',
+      removing: 'Uninstalling…',
+      busy: 'Working…',
       cancel: 'Cancel',
       reload: 'Refresh',
-      failed: 'Download failed: {message}',
+      failed: 'Operation failed: {message}',
       noProvider: 'TinyASR provider not found (is the official Voice input plugin enabled?).',
       loadFailed: 'Could not read model status: {message}',
-      noneDownloaded: 'No language models downloaded yet. Download one to choose it in Voice input.',
+      noneDownloaded: 'No language models downloaded yet. Download one and set Recognition service to TinyASR in Voice input to use it.',
       loading: 'Reading model status…',
+      voiceTitle: 'TinyASR model status',
+      voiceHint: 'The Voice input language list keeps every language this plugin declares (10 by default). DSH does not currently support disabling individual options, so undownloaded languages remain selectable; recording with one reports at transcription time that its model must be downloaded first. Auto-detection chooses only among downloaded languages. Download or uninstall models in Plugins → TinyASR speech-to-text → Speech recognition models.',
+      voiceSummary: '{downloaded} / {total} downloaded',
+      voiceLoading: 'Reading TinyASR model status…',
+      currentService: 'Current recognition service: {provider}',
+      currentLanguage: 'Current recognition language: {language}',
+      languageAuto: 'Auto-detect',
+      providerMismatch: 'Voice input is not set to TinyASR, so the models below are not used. Open Plugins → Voice input → Recognition service and select TinyASR.',
+      languageMismatch: 'The model for the current recognition language, {language}, is not downloaded. A request to download it appears at transcription time; download it on the model page or choose a downloaded language.',
+      autoNoModels: 'The current recognition language is Auto-detect, but no language models are downloaded, so auto-detection cannot be used yet.',
+      openModels: 'Open model manager',
     }
-    const noop = () => {}
 
     function format(template, values) {
       return String(template).replace(/\{(\w+)\}/g, (_, key) => (key in values ? String(values[key]) : '{' + key + '}'))
     }
 
-    function ModelManager(props) {
-      const t = props.t || ((key) => key)
+    /** Download state travels in provider.downloadSources as model:<code> tokens (see index.js). */
+    function parseStatus(provider) {
+      const sources = provider && Array.isArray(provider.downloadSources) ? provider.downloadSources : []
+      const languages = sources.filter((item) => typeof item === 'string' && item.startsWith('model:')).map((item) => item.slice(6))
+      const error = sources.find((item) => typeof item === 'string' && item.startsWith('error:'))
+      return { languages, error: error ? error.slice(6) : '' }
+    }
+    function providerOf(catalog) {
+      return catalog && Array.isArray(catalog.providers)
+        ? catalog.providers.find((candidate) => candidate.id === PROVIDER_ID)
+        : undefined
+    }
+
+    function useCatalog(loadCatalog) {
       const [catalog, setCatalog] = React.useState(null)
       const [error, setError] = React.useState('')
-      const [actionError, setActionError] = React.useState('')
-      const [busy, setBusy] = React.useState(false)
-
       const refresh = React.useCallback(async () => {
         try {
-          const next = await props.loadCatalog()
+          const next = await loadCatalog()
           setCatalog(next)
           setError('')
         } catch (failure) {
           setError(failure && failure.message ? failure.message : String(failure))
         }
-      }, [props.loadCatalog])
-
+      }, [loadCatalog])
       React.useEffect(() => { void refresh() }, [refresh])
+      return { catalog, error, refresh }
+    }
 
-      const provider = catalog && Array.isArray(catalog.providers)
-        ? catalog.providers.find((candidate) => candidate.id === PROVIDER_ID)
-        : undefined
-      const downloaded = new Set(((provider && provider.languages) || []).filter((code) => code !== 'auto'))
+    function ModelManager(props) {
+      const t = props.t || ((key) => key)
+      const { catalog, error, refresh } = useCatalog(props.loadCatalog)
+      const [actionError, setActionError] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      const [confirming, setConfirming] = React.useState('')
+      const [removingCode, setRemovingCode] = React.useState('')
+      const provider = providerOf(catalog)
+      const status = parseStatus(provider)
+      const downloaded = new Set(status.languages)
+      const offeredCodes = provider && Array.isArray(provider.languages)
+        ? provider.languages.filter((code) => code !== 'auto')
+        : LANGUAGES.map(([code]) => code)
+      const languages = offeredCodes.map((code) => [code, LABELS[code] || code])
       const prep = (provider && provider.preparation) || { phase: 'ready' }
       const activePhase = ['checking', 'loading', 'waking', 'downloading', 'cancelling'].includes(prep.phase)
+      const removing = removingCode !== '' && prep.phase === 'checking'
 
       React.useEffect(() => {
         if (!activePhase) return undefined
@@ -82,11 +145,15 @@ window.__ModuleLoader__.load({
         return () => clearInterval(timer)
       }, [activePhase, refresh])
 
-      const startDownload = async (code) => {
+      React.useEffect(() => {
+        if (removingCode && prep.phase !== 'checking') setRemovingCode('')
+      }, [removingCode, prep.phase])
+
+      const run = async (action) => {
         setActionError('')
         setBusy(true)
         try {
-          await props.prepare(code)
+          await action()
           await refresh()
         } catch (failure) {
           setActionError(failure && failure.message ? failure.message : String(failure))
@@ -94,63 +161,152 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }
-      const cancelDownload = async () => {
-        setActionError('')
-        try {
-          await props.cancel()
-          await refresh()
-        } catch (failure) {
-          setActionError(failure && failure.message ? failure.message : String(failure))
-        }
-      }
+      const startDownload = (code) => { setConfirming(''); return run(() => props.prepare(code)) }
+      const startRemove = (code) => { setConfirming(''); setRemovingCode(code); return run(() => props.remove(code)) }
 
-      const sectionStyle = { marginTop: '16px', padding: '12px 14px', border: '1px solid var(--dsw-alias-border-primary, rgba(127,127,127,0.25))', borderRadius: '10px', color: 'var(--dsw-alias-label-primary, inherit)', background: 'var(--dsw-alias-bg-secondary, transparent)' }
+      const sectionStyle = { marginTop: '16px', padding: '12px 14px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '10px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)' }
       const titleStyle = { margin: '0 0 6px', fontSize: '14px', fontWeight: 600 }
-      const textStyle = { margin: '4px 0', fontSize: '12px', lineHeight: 1.6, opacity: 0.85 }
-      const rowStyle = { display: 'flex', alignItems: 'center', gap: '10px', padding: '7px 0', borderTop: '1px solid var(--dsw-alias-border-primary, rgba(127,127,127,0.18))' }
-      const nameStyle = { flex: 1, fontSize: '13px' }
-      const codeStyle = { fontSize: '11px', opacity: 0.55, marginLeft: '6px' }
-      const badgeStyle = (downloadedNow) => ({ fontSize: '11px', padding: '2px 8px', borderRadius: '999px', border: '1px solid var(--dsw-alias-border-primary, rgba(127,127,127,0.3))', opacity: downloadedNow ? 0.9 : 0.7 })
-      const buttonStyle = (disabled) => ({ fontSize: '12px', padding: '4px 12px', borderRadius: '6px', border: '1px solid var(--dsw-alias-border-primary, rgba(127,127,127,0.4))', background: 'var(--dsw-alias-bg-primary, transparent)', color: 'inherit', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1 })
+      const textStyle = { margin: '4px 0', fontSize: '12px', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' }
+      const errorStyle = { ...textStyle, color: 'var(--dsw-alias-state-error-primary)' }
+      const rowStyle = { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '7px 0', borderTop: '1px solid var(--dsw-alias-border-l2)' }
+      const nameStyle = { flex: 1, fontSize: '13px', minWidth: '140px' }
+      const codeStyle = { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)', marginLeft: '6px' }
+      const badgeStyle = (downloadedNow) => ({ fontSize: '11px', padding: '2px 8px', borderRadius: '999px', border: '1px solid var(--dsw-alias-border-l2)', color: downloadedNow ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap' })
+      const buttonStyle = (disabled, danger) => ({ fontSize: '12px', padding: '4px 12px', borderRadius: '6px', border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-base)', color: danger ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-primary)', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1, whiteSpace: 'nowrap' })
+      const locked = activePhase || busy
 
-      const rows = LANGUAGES.map(([code, label]) => {
+      const rows = languages.map(([code, label]) => {
         const isDownloaded = downloaded.has(code)
-        const isActive = prep.phase === 'downloading' && prep.resource === code
-        const canDownload = !isDownloaded && !activePhase && !busy
-        return h('div', { key: code, style: rowStyle },
-          h('span', { style: nameStyle }, label, h('span', { style: codeStyle }, code)),
-          h('span', { style: badgeStyle(isDownloaded) }, isDownloaded ? t('downloaded') : (isActive ? t('downloadingShort') : t('notDownloaded'))),
-          !isDownloaded && h('button', {
-            type: 'button',
-            style: buttonStyle(!canDownload),
-            disabled: !canDownload,
-            onClick: () => { if (canDownload) void startDownload(code) },
-          }, isActive ? t('downloadingShort') : t('download')),
-        )
+        const isDownloading = prep.phase === 'downloading' && prep.resource === code
+        const confirmingThis = confirming === code
+        const partners = (SHARED_WITH[code] || []).filter((other) => downloaded.has(other))
+        const confirmation = partners.length
+          ? format(t('confirmRemoveShared'), { language: label, partners: partners.map((other) => LABELS[other] || other).join(' / ') })
+          : format(t('confirmRemove'), { language: label })
+        const children = [
+          h('span', { key: 'name', style: nameStyle }, label, h('span', { style: codeStyle }, code)),
+          h('span', { key: 'badge', style: badgeStyle(isDownloaded) }, isDownloaded ? t('downloaded') : (isDownloading ? t('downloadingShort') : t('notDownloaded'))),
+        ]
+        if (confirmingThis) {
+          children.push(h('div', { key: 'confirm', style: { flexBasis: '100%', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', paddingTop: '2px' } },
+            h('span', { role: 'status', style: { flex: '1 1 220px', fontSize: '12px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' } }, confirmation),
+            h('button', { key: 'ok', type: 'button', style: buttonStyle(locked, true), disabled: locked, 'aria-label': t('removeConfirm') + ' ' + label, onClick: () => { void startRemove(code) } }, t('removeConfirm')),
+            h('button', { key: 'no', type: 'button', style: buttonStyle(false, false), disabled: locked, 'aria-label': t('cancel') + ' ' + label, onClick: () => setConfirming('') }, t('cancel')),
+          ))
+        } else if (isDownloaded) {
+          children.push(h('button', { key: 'rm', type: 'button', style: buttonStyle(locked, true), disabled: locked, 'aria-label': t('remove') + ' ' + label, onClick: () => setConfirming(code) }, t('remove')))
+        } else {
+          children.push(h('button', { key: 'dl', type: 'button', style: buttonStyle(locked, false), disabled: locked, 'aria-label': t('download') + ' ' + label, onClick: () => { void startDownload(code) } }, isDownloading ? t('downloadingShort') : t('download')))
+        }
+        return h('div', { key: code, style: rowStyle }, children)
       })
 
       const providerError = provider ? '' : t('noProvider')
-      const failureMessage = actionError || (prep.phase === 'failed' ? format(t('failed'), { message: prep.message || '' }) : '')
+      const failureMessage = actionError || status.error || (prep.phase === 'failed' ? format(t('failed'), { message: prep.message || '' }) : '')
 
       return h('section', { style: sectionStyle, 'aria-label': t('title') },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
           h('h3', { style: titleStyle }, t('title')),
           h('span', { style: { flex: 1 } }),
-          activePhase && h('button', { type: 'button', style: buttonStyle(false), onClick: () => { void cancelDownload() } }, t('cancel')),
-          h('button', { type: 'button', style: buttonStyle(false), onClick: () => { void refresh() } }, t('reload')),
+          activePhase && (prep.phase !== 'checking' || removingCode) && h('button', { type: 'button', style: buttonStyle(false, false), 'aria-label': t('cancel'), onClick: () => { void run(() => props.cancel()) } }, t('cancel')),
+          h('button', { type: 'button', style: buttonStyle(locked, false), disabled: locked, 'aria-label': t('reload'), onClick: () => { void run(() => props.rescan()) } }, t('reload')),
         ),
         h('p', { style: textStyle }, t('hint')),
-        error && h('p', { style: { ...textStyle, color: 'var(--dsw-alias-label-danger, #c0392b)' }, role: 'alert' }, format(t('loadFailed'), { message: error })),
-        providerError && h('p', { style: { ...textStyle, opacity: 0.9 }, role: 'alert' }, providerError),
-        provider && h('p', { style: textStyle }, format(t('summary'), { downloaded: downloaded.size, total: LANGUAGES.length })),
+        h('p', { style: textStyle }, t('sharedHint')),
+        error && h('p', { style: errorStyle, role: 'alert' }, format(t('loadFailed'), { message: error })),
+        providerError && h('p', { style: errorStyle, role: 'alert' }, providerError),
+        provider && h('p', { style: textStyle }, format(t('summary'), { downloaded: downloaded.size, total: languages.length })),
         provider && prep.phase === 'downloading' && h('p', { style: textStyle, 'aria-live': 'polite' }, format(t('downloading'), { language: LABELS[prep.resource] || prep.resource })),
-        failureMessage && h('p', { style: { ...textStyle, color: 'var(--dsw-alias-label-danger, #c0392b)' }, role: 'alert' }, failureMessage),
+        provider && prep.phase === 'checking' && activePhase && h('p', { style: textStyle, 'aria-live': 'polite' }, removing ? t('removing') : t('loading')),
+        busy && !activePhase && h('p', { style: textStyle, 'aria-live': 'polite' }, t('busy')),
+        failureMessage && h('p', { style: errorStyle, role: 'alert' }, failureMessage),
         provider && downloaded.size === 0 && !activePhase && h('p', { style: textStyle }, t('noneDownloaded')),
         provider && rows,
         !catalog && !error && h('p', { style: textStyle }, t('loading')),
       )
     }
+    function VoiceModelStatus(props) {
+      const subject = props.subject
+      const relevant = !!(subject && subject.pkg && subject.pkg.name === VOICE_BUNDLE)
+      if (!relevant) return null
+      return h(VoiceModelStatusBody, props)
+    }
 
+    function VoiceModelStatusBody(props) {
+      const t = props.t || ((key) => key)
+      const { catalog, error, refresh } = useCatalog(props.loadCatalog)
+      const [actionError, setActionError] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      const provider = providerOf(catalog)
+      const status = parseStatus(provider)
+      const downloaded = new Set(status.languages)
+      const offeredCodes = provider && Array.isArray(provider.languages)
+        ? provider.languages.filter((code) => code !== 'auto')
+        : LANGUAGES.map(([code]) => code)
+      const languages = offeredCodes.map((code) => [code, LABELS[code] || code])
+      const prep = (provider && provider.preparation) || { phase: 'ready' }
+      const activePhase = ['checking', 'loading', 'waking', 'downloading', 'cancelling'].includes(prep.phase)
+      const selection = catalog && catalog.selection ? catalog.selection : null
+      const selectedProvider = selection && catalog && Array.isArray(catalog.providers)
+        ? catalog.providers.find((candidate) => candidate.id === selection.providerId)
+        : undefined
+      const selectedProviderName = selectedProvider ? selectedProvider.name : (selection ? selection.providerId : '')
+      const selectedCode = selection ? selection.language : ''
+      const selectedIsTiny = !!selection && selection.providerId === PROVIDER_ID
+      const providerMismatch = !!selection && !selectedIsTiny
+      const selectedMissing = selectedIsTiny && selectedCode !== '' && selectedCode !== 'auto' && !downloaded.has(selectedCode)
+      const autoNoModels = selectedIsTiny && selectedCode === 'auto' && downloaded.size === 0
+      const selectedLanguageLabel = selectedCode === 'auto'
+        ? t('languageAuto')
+        : (LABELS[selectedCode] || selectedCode) + (selectedIsTiny && selectedCode !== '' ? ' · ' + (downloaded.has(selectedCode) ? t('downloaded') : t('notDownloaded')) : '')
+
+      React.useEffect(() => {
+        if (!activePhase) return undefined
+        const timer = setInterval(() => { void refresh() }, 1000)
+        return () => clearInterval(timer)
+      }, [activePhase, refresh])
+
+      const rescan = async () => {
+        setActionError('')
+        setBusy(true)
+        try {
+          await props.rescan()
+          await refresh()
+        } catch (failure) {
+          setActionError(failure && failure.message ? failure.message : String(failure))
+        } finally {
+          setBusy(false)
+        }
+      }
+      const sectionStyle = { marginTop: '16px', padding: '12px 14px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '10px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)' }
+      const textStyle = { margin: '4px 0', fontSize: '12px', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' }
+      const warningStyle = { ...textStyle, color: 'var(--dsw-alias-state-error-primary)' }
+      const badgeStyle = (isDownloaded) => ({ fontSize: '11px', padding: '2px 8px', borderRadius: '999px', border: '1px solid var(--dsw-alias-border-l2)', color: isDownloaded ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-tertiary)', whiteSpace: 'nowrap' })
+      const buttonStyle = (disabled) => ({ fontSize: '12px', padding: '4px 12px', borderRadius: '6px', border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1, whiteSpace: 'nowrap' })
+      const failureMessage = actionError || status.error
+      return h('section', { style: sectionStyle, 'aria-label': t('voiceTitle') },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
+          h('h3', { style: { margin: '0 0 6px', fontSize: '14px', fontWeight: 600 } }, t('voiceTitle')),
+          h('span', { style: { flex: 1 } }),
+          h('button', { type: 'button', style: buttonStyle(busy), disabled: busy, onClick: () => { if (typeof props.openModels === 'function') props.openModels() } }, t('openModels')),
+          h('button', { type: 'button', style: buttonStyle(busy), disabled: busy, onClick: () => { void rescan() } }, t('reload')),
+        ),
+        selection && h('p', { style: textStyle }, format(t('currentService'), { provider: selectedProviderName || '—' })),
+        selection && h('p', { style: textStyle }, format(t('currentLanguage'), { language: selectedLanguageLabel })),
+        providerMismatch && h('p', { style: warningStyle, role: 'alert' }, t('providerMismatch')),
+        selectedMissing && h('p', { style: warningStyle, role: 'alert' }, format(t('languageMismatch'), { language: LABELS[selectedCode] || selectedCode })),
+        autoNoModels && h('p', { style: warningStyle, role: 'alert' }, t('autoNoModels')),
+        provider === undefined && catalog && h('p', { style: warningStyle, role: 'alert' }, t('noProvider')),
+        provider && h('p', { style: textStyle }, format(t('voiceSummary'), { downloaded: downloaded.size, total: languages.length })),
+        provider && h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' } },
+          languages.map(([code, label]) => h('span', { key: code, style: badgeStyle(downloaded.has(code)) }, label + ' · ' + (downloaded.has(code) ? t('downloaded') : t('notDownloaded')))),
+        ),
+        failureMessage && h('p', { style: warningStyle, role: 'alert' }, failureMessage),
+        h('p', { style: textStyle }, t('voiceHint')),
+        !catalog && !error && h('p', { style: textStyle }, t('voiceLoading')),
+        error && h('p', { style: warningStyle, role: 'alert' }, format(t('loadFailed'), { message: error })),
+      )
+    }
     return {
       inject: ['remote', 'remote:speech', 'slots', 'locale'],
       apply(ctx) {
@@ -164,13 +320,27 @@ window.__ModuleLoader__.load({
             if (!result.ok) throw result.error
             return result.value
           },
+          rescan: async () => {
+            const result = await ctx.remote.speech.prepare(PROVIDER_ID, { downloadSource: 'rescan' })
+            if (!result.ok) throw result.error
+          },
           prepare: async (code) => {
             const result = await ctx.remote.speech.prepare(PROVIDER_ID, { downloadSource: 'lang:' + code })
+            if (!result.ok) throw result.error
+          },
+          remove: async (code) => {
+            const result = await ctx.remote.speech.prepare(PROVIDER_ID, { downloadSource: 'remove:' + code })
             if (!result.ok) throw result.error
           },
           cancel: async () => {
             const result = await ctx.remote.speech.cancelPreparation(PROVIDER_ID)
             if (!result.ok) throw result.error
+          },
+          openModels: () => {
+            try {
+              const navigation = ctx.get('pluginNavigation')
+              if (navigation && typeof navigation.openBundle === 'function') navigation.openBundle(BUNDLE_ID)
+            } catch {}
           },
         }
         ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
@@ -179,6 +349,13 @@ window.__ModuleLoader__.load({
           locale: NS,
           inject: () => actions,
         }, ModelManager))
+        ctx.slots.inject('plugins.detail.section', () => ctx.slots.register({
+          name: 'plugins.detail.section',
+          id: 'tinyasr-voice-model-status',
+          order: 20,
+          locale: NS,
+          inject: () => actions,
+        }, VoiceModelStatus))
       },
     }
   },

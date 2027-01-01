@@ -43,6 +43,12 @@ function readNoteBase(file) {
 }
 
 /** Optional local feature: keep a status block at the top of noteFile while TinyASR is selected. */
+function downloadedFromSources(sources) {
+  return (Array.isArray(sources) ? sources : [])
+    .filter((item) => typeof item === 'string' && item.startsWith('model:'))
+    .map((item) => item.slice(6))
+}
+
 function updateStatusNote(snapshot, file) {
   if (!file) return
   const base = readNoteBase(file)
@@ -52,11 +58,11 @@ function updateStatusNote(snapshot, file) {
     const provider = (snapshot.providers || []).find((p) => p.id === PROVIDER_ID)
     const language = LANGUAGE_LABELS[snapshot.selection.language] ?? snapshot.selection.language ?? '自动检测'
     const displayName = provider?.name || 'TinyASR'
-    const ready = ((provider?.languages) || ['auto']).filter((code) => code !== 'auto').map((code) => LANGUAGE_LABELS[code] ?? code).join('、') || '（无，请在插件详情页下载）'
+    const ready = downloadedFromSources(provider?.downloadSources).map((code) => LANGUAGE_LABELS[code] ?? code).join('、') || '（无，请在插件详情页下载）'
     const body = [
       '> **当前语音识别：' + displayName + '（本地离线）** ｜ 识别语言：' + language,
       '> 已下载语言：' + ready,
-      '> 自动检测：按停顿分段判语种，只在已下载的语言之间切换（同一句内混说仍不保证准确）。',
+      '> 自动识别：按停顿分段判语种，只在已下载的语言之间切换（同一句内混说仍不保证准确）。',
       '>',
       '> 本段由 tinyasr 语音输入插件自动维护：在 Plugins → Voice input 里切换识别服务或语言后会自动更新；切换到其它识别服务或停用本插件时自动移除，恢复原文。',
     ].join('\n')
@@ -140,6 +146,7 @@ export function apply(ctx, config = {}) {
   let unregister = null
   let registrationQueue = Promise.resolve()
   let activeDownload = null
+  let lastError = ''
   let prepState = { phase: 'checking', startedAt: Date.now() }
   const prepListeners = new Set()
 
@@ -153,13 +160,25 @@ export function apply(ctx, config = {}) {
     publishPreparation()
   }
 
+  // DSH's provider view has no per-language availability field. Keep every offered language in
+  // info.languages so the Voice input language menu keeps all categories, and carry the actually
+  // downloaded set in info.downloadSources as model:<code> tokens for our own model page. The
+  // official voice UI only renders downloadSources as a source picker while a provider can be
+  // prepared; our readiness invariant keeps that list empty in those phases.
+  function statusSources() {
+    const sources = downloaded.map((code) => 'model:' + code)
+    if (lastError) sources.push('error:' + lastError.replace(/\s+/g, ' ').slice(0, 300))
+    return sources
+  }
+
   function buildProvider() {
     return {
       info: {
         id: PROVIDER_ID,
         name: 'TinyASR',
         location: 'host-local',
-        languages: ['auto', ...offered.filter((code) => downloaded.includes(code))],
+        languages: ['auto', ...offered],
+        downloadSources: statusSources(),
         setupEstimate: {
           recommendedDiskBytes: 500 * 1024 * 1024,
           expectedMemoryBytes: 256 * 1024 * 1024,
@@ -174,8 +193,8 @@ export function apply(ctx, config = {}) {
           return () => prepListeners.delete(listener)
         },
         prepare(options) {
-          void startPreparation(options).catch((error) => {
-            if (!disposed) setPreparation({ phase: 'failed', message: error instanceof Error ? error.message : String(error) })
+          void startPreparation(options).catch(async (error) => {
+            if (!disposed) await failPreparation(error instanceof Error ? error.message : String(error))
           })
         },
         cancel() {
@@ -186,6 +205,15 @@ export function apply(ctx, config = {}) {
         return new Promise((resolve, reject) => {
           if (signal.aborted) { reject(signal.reason ?? new Error('Aborted')); return }
           if (input.audio.byteLength > MAX_UPLOAD_BYTES) { reject(new Error('Recording is too large for the tinyasr worker')); return }
+          if (downloaded.length === 0) {
+            reject(new Error('TinyASR 模型还没有下载。请到 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 下载。/ No TinyASR models are downloaded. Open Plugins → TinyASR speech-to-text → Speech recognition models to download.'))
+            return
+          }
+          if (input.language && input.language !== 'auto' && !downloaded.includes(input.language)) {
+            const label = LANGUAGE_LABELS[input.language] ?? input.language
+            reject(new Error('TinyASR 的 ' + label + ' 模型未下载，请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 下载后再用。/ The ' + label + ' model for TinyASR is not downloaded. Download it in Plugins → TinyASR speech-to-text → Speech recognition models.'))
+            return
+          }
           const started = Date.now()
           const child = spawn(python, [WORKER, input.language], {
             env: { ...childEnv, TINYASR_LANGUAGES: downloaded.join(',') },
@@ -272,14 +300,56 @@ export function apply(ctx, config = {}) {
     try { await active.promise } catch {}
   }
 
+  async function failPreparation(message) {
+    // A failed phase makes the official voice card show downloadSources as source choices. Only use
+    // that phase when nothing is downloaded, so the status tokens never leak into the official UI.
+    if (downloaded.length > 0) {
+      lastError = message
+      await refreshProvider()
+      setPreparation({ phase: 'ready' })
+    } else {
+      lastError = ''
+      await refreshProvider()
+      setPreparation({ phase: 'failed', message })
+    }
+  }
+
   async function startPreparation(options) {
     if (disposed || activeDownload) return
     const source = options && typeof options.downloadSource === 'string' ? options.downloadSource : ''
-    let targets
-    if (source.startsWith('lang:')) {
+    let targets, removing = false
+    const hadError = lastError
+    lastError = ''
+    if (source === 'rescan') {
+      setPreparation({ phase: 'checking', startedAt: Date.now() })
+      try {
+        downloaded = (await queryModelStatus()).languages
+        lastError = ''
+        await refreshProvider()
+      } catch (error) {
+        if (!disposed) await failPreparation(error instanceof Error ? error.message : String(error))
+        return
+      }
+      if (!activeDownload) setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
+      return
+    }
+    if (source.startsWith('remove:')) {
+      const code = source.slice(7)
+      if (!offered.includes(code)) {
+        await failPreparation('Unknown TinyASR language: ' + code)
+        return
+      }
+      if (!downloaded.includes(code)) {
+        if (hadError) await refreshProvider()
+        setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
+        return
+      }
+      targets = [code]
+      removing = true
+    } else if (source.startsWith('lang:')) {
       const code = source.slice(5)
       if (!offered.includes(code)) {
-        setPreparation({ phase: 'failed', message: 'Unknown TinyASR language: ' + code })
+        await failPreparation('Unknown TinyASR language: ' + code)
         return
       }
       targets = downloaded.includes(code) ? [] : [code]
@@ -289,11 +359,12 @@ export function apply(ctx, config = {}) {
       try { language = ctx.speechToText.snapshot().selection.language } catch {}
       if (language !== 'auto' && offered.includes(language) && !downloaded.includes(language)) targets = [language]
       else {
-        setPreparation({ phase: 'failed', message: 'Open Plugins -> TinyASR 本地语音转写 -> 模型管理, then choose the language models to download.' })
+        await failPreparation('请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 中下载语言模型。/ Open Plugins → TinyASR speech-to-text → Speech recognition models and download a language model.')
         return
       }
     }
     if (targets.length === 0) {
+      if (hadError) await refreshProvider()
       setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
       return
     }
@@ -304,12 +375,17 @@ export function apply(ctx, config = {}) {
       try {
         for (const code of targets) {
           if (controller.signal.aborted) break
-          setPreparation({ phase: 'downloading', resource: code, completedBytes: 0 })
+          if (removing) setPreparation({ phase: 'checking', startedAt: Date.now() })
+          else setPreparation({ phase: 'downloading', resource: code, completedBytes: 0 })
           try {
-            const result = await runProcess(python, [MODELS_WORKER, 'download', code], childEnv, { signal: controller.signal, timeoutMs: DOWNLOAD_TIMEOUT_MS })
+            const result = await runProcess(python, [MODELS_WORKER, removing ? 'remove' : 'download', code], childEnv, {
+              signal: controller.signal,
+              timeoutMs: removing ? STATUS_TIMEOUT_MS : DOWNLOAD_TIMEOUT_MS,
+            })
             if (result.code !== 0) throw new Error(result.stderr.trim().slice(0, 1000) || ('models_worker exited with code ' + result.code))
             const status = parseModelStatus(result.stdout, offered)
             downloaded = status.languages
+            lastError = ''
             await refreshProvider()
           } catch (error) {
             if (controller.signal.aborted) break
@@ -320,15 +396,27 @@ export function apply(ctx, config = {}) {
       } finally {
         if (activeDownload === entry) activeDownload = null
       }
-      if (controller.signal.aborted) { setPreparation({ phase: 'cancelled' }); return }
-      if (failure) { setPreparation({ phase: 'failed', message: failure instanceof Error ? failure.message : String(failure) }); return }
+      if (controller.signal.aborted) {
+        lastError = ''
+        try {
+          // A cancelled download or removal may already have changed the files; pick up the truth.
+          downloaded = (await queryModelStatus()).languages
+        } catch {}
+        await refreshProvider()
+        setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
+        return
+      }
+      if (failure) {
+        await failPreparation(failure instanceof Error ? failure.message : String(failure))
+        return
+      }
+      await refreshProvider()
       setPreparation({ phase: downloaded.length ? 'ready' : 'unprepared' })
     })()
     entry.promise = task
     activeDownload = entry
     await task
   }
-
   ctx.effect(() => {
     unregister = ctx.speechToText.register(buildProvider())
     const lifetime = new AbortController()

@@ -32,23 +32,25 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https
 
    也可以在 GitHub 页面点 **Code → Download ZIP** 后解压。
 3. 打开 DSH 的 **Plugins（插件）** 页面 → **Add plugin**，选择本仓库目录；安装后启用 **TinyASR 本地语音转写**。
-4. 确保 **Voice input（语音输入）** 插件已启用。打开它的详情 → **识别服务** 选 **TinyASR**；**识别语言** 选 **自动检测**（或固定一种语言）。
+4. 确保 **Voice input（语音输入）** 插件已启用。打开它的详情 → **识别服务** 选 **TinyASR**；**识别语言** 选 **自动识别**（或固定一种语言）。
 5. 在聊天输入框点麦克风图标，说话后点“停止并转写”即可。
 
 ## 模型（在插件详情页选择下载）
 
-- 模型**不在仓库里**，也**不会在识别时自动下载**。打开 **Plugins → TinyASR 本地语音转写（TinyASR speech-to-text）详情页**，在“语音识别模型”区域可以看到 10 种语言哪些已下载、哪些未下载，点击对应语言的“下载”即可（下载中是“取消”）。
-- 也可以使用官方 Voice input 页面里的准备按钮（只会在已保存的识别语言明确且未下载时下载该语言）。
-- **未下载的语言不会出现在 Voice input 的识别语言列表里**；自动检测只在已下载的语言之间判断。没下载任何模型时 provider 处于未准备状态，录音前需要先下载。
+- 模型**不在仓库里**，也**不会在启动或识别时自动下载**。打开 **Plugins → TinyASR 本地语音转写（TinyASR speech-to-text）详情页**，在“语音识别模型”区域可以看到 10 种语言哪些已下载、哪些未下载，点击对应语言的“下载”即可（下载中是“取消”）；已下载的语言旁有“卸载模型”，点击后需要再次确认才会删除。
+- 也可以使用官方 Voice input 页面里的准备按钮：只会在已保存的识别语言明确且未下载时下载该语言；如果保存的是“自动识别”且一个模型都没有，这个按钮不知道该下载哪种语言，会显示准备失败并提示到本插件详情页选择（这是官方准备卡没有语言选择的限制）。
+- **语音输入的语言列表始终保留全部 10 种语言类别**。DSH `0.4.1-alpha.1` 的官方界面没有“单个语言不可选/置灰”的接口，所以未下载的语言仍会显示且可被选中；若选中未下载语言并录音，停止转写时会被拒绝并提示先下载。插件在官方 Voice input 的详情页增加了“TinyASR 模型状态”区块，显示当前识别服务、当前识别语言和每一种模型是否已下载；如果当前没有选择 TinyASR 或当前语言未下载，会给出醒目提示和切换指引。**语音输入的“自动（推荐）”不会自动选中第三方 TinyASR，需在“识别服务”里手动选择 TinyASR。**
+- 自动识别只在已下载的语言之间判断。没有下载任何模型时 provider 处于“未准备”状态，录音前需要先下载。
 - 首次下载任意语言时还会一并下载共用的 VAD、语种识别（tinylid）和分段（tinypar）模型（约 7 MB）。每种语言模型约 30–50 MB，10 种全部约 285 MiB。
-- 默认缓存位置：`%USERPROFILE%\.cache\tinyasr`（tinyasr-kit 的默认值；可用配置里的 `modelDir` 改）。下载后即可离线使用；删除模型文件后刷新页面或重启 DSH，语言会重新变为未下载。
+- **共享模型文件**：English / Русский 共用 `en-ru-uk.tzf`，Español / Português 共用 `en-es-it-pt.tzf`，Français / Deutsch 共用 `fr-de.tzf`。卸载其中一种语言会删除共用的模型文件，共用它的其他语言也会一起变为未下载，需要时再分别下载即可。
+- 默认缓存位置：`%USERPROFILE%\.cache\tinyasr`（tinyasr-kit 的默认值；可用配置里的 `modelDir` 改）。下载后即可离线使用；手动删除模型文件后，在模型页或语音输入的状态区点“刷新”（会重新扫描磁盘）或重启 DSH，语言会重新变为未下载。
 - 可下载并使用的语言：中文、English、粤语、日本語、한국어、Español、Français、Deutsch、Русский、Português（部分语言共享同一个模型文件，例如 English/Russian、Spanish/Portuguese、French/German）。
 
-## 语言与自动检测
+## 语言与自动识别
 
 - 显式选一种语言：整段录音按该语言识别。
-- 选“自动检测”：按停顿（默认约 0.5 秒以上）和约 8 秒的窗口切分录音，逐段在**已下载**的语言里判断语种并分别转写，因此**同一段录音可以在语言之间切换**（换语言后的一句建议至少 1.5 秒语音）。同一句话内混说（code-switching）不保证准确。
-- 可用环境变量调整自动检测：`TINYASR_PAD_S`（默认 0.10）、`TINYASR_LANG_GAP_S`（默认 0.3，越小所需停顿越短）、`TINYASR_MIN_WINDOW_S`（默认 1.5）。
+- 选“自动识别”：按停顿（默认约 0.5 秒以上）和约 8 秒的窗口切分录音，逐段在**已下载**的语言里判断语种并分别转写，因此**同一段录音可以在语言之间切换**（换语言后的一句建议至少 1.5 秒语音）。同一句话内混说（code-switching）不保证准确。
+- 可用环境变量调整自动识别：`TINYASR_PAD_S`（默认 0.10）、`TINYASR_LANG_GAP_S`（默认 0.3，越小所需停顿越短）、`TINYASR_MIN_WINDOW_S`（默认 1.5）。
 
 ## 可选配置
 
@@ -76,10 +78,12 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https
 - 依赖 DSH 的实验性 speechToText 接口，DSH 升级后可能需要适配。
 - 同一句话内多语言混说不可靠；非上述 10 种语言默认不支持（需要改 `languages` 并确认 tinyasr-kit 有对应模型）。
 - 语音输入回填只有文本，没有翻译、时间戳或说话人。
+- 受 DSH `0.4.1-alpha.1` 语音输入界面限制，无法把未下载的语言置灰或禁用；本插件保留全部语言类别，并在录音结束并转写时提示先到插件详情页下载。
+- 语音输入的“自动（推荐）”不会自动选中第三方 provider TinyASR，需要在“识别服务”里手动选择 TinyASR。
 
 ## 卸载
 
-在 Plugins 里停用或移除本插件；在 Voice input 详情里切回其它识别服务（或“自动”）。不再需要时可执行 `pip uninstall tinyasr-kit`，模型缓存可手动删除。
+在 Plugins 里停用或移除本插件；在 Voice input 详情里切回其它识别服务（或“自动”）。只想删除模型时，到本插件详情页对相应语言点“卸载模型”；不再需要全部模型时可手动删除缓存目录。不再需要本插件时可执行 `pip uninstall tinyasr-kit`。
 
 ## 许可证
 
@@ -88,9 +92,9 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：把 [tinyasr](https
 
 ## 文件结构
 
-- `index.js`：DSH Host 插件，向 `ctx.speechToText` 注册 `tinyasr-local`（显示名 TinyASR）；查询已下载模型、只把已下载的语言放进可用列表、按页面的下载请求运行 `models_worker.py`、每次识别启动 `stt_worker.py`
-- `client.js`：DSH Client 插件，注册到 `plugins.bundle.config`（插件详情页），显示“语音识别模型”列表并调用现有 speech Remote 触发下载/取消
-- `stt_worker.py`：python worker，stdin 收 16 kHz 单声道 WAV，stdout 输出 JSON；只允许已下载语言，自动检测时按停顿分段判语种
-- `models_worker.py`：模型清单与选择下载 helper（`status` / `download <language>`）
+- `index.js`：DSH Host 插件，向 `ctx.speechToText` 注册 `tinyasr-local`（显示名 TinyASR）；查询已下载模型、声明全部语言类别、通过 `downloadSources` 的状态标记向插件页提供已下载集合、按页面请求运行 `models_worker.py`（下载或卸载）、每次识别启动 `stt_worker.py`
+- `client.js`：DSH Client 插件，注册到 `plugins.bundle.config`（插件详情页的“语音识别模型”列表，支持下载、取消、卸载模型）和 `plugins.detail.section`（官方 Voice input 详情页的“TinyASR 模型状态”，显示当前识别服务/语言和已下载集合），并通过现有 speech Remote 触发下载/卸载/取消/重新扫描，还可打开本插件的模型管理页
+- `stt_worker.py`：python worker，stdin 收 16 kHz 单声道 WAV，stdout 输出 JSON；只允许已下载语言，自动识别时按停顿分段判语种
+- `models_worker.py`：模型清单与下载/卸载 helper（`status` / `download <language>` / `remove <language>`）
 - `cordis.patch.yml`：bundle patch，插入行 `speech-to-text-tinyasr`
 - `locale/`、`icon.svg`：插件显示名称/描述和图标

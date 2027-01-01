@@ -4,6 +4,7 @@
 Modes:
   status                 -> {"languages": [...], "support": bool, "modelDir": str}
   download <ui-code>     -> download that language's model + shared support files, then status
+  remove <ui-code>       -> delete that language's model file (shared files affect every language using them), then status
 Downloads only happen in download mode (triggered explicitly by the plugin page).
 """
 import json
@@ -72,6 +73,23 @@ def main() -> int:
         # Shared support files are required by every transcription; fetch them together with the first model.
         for name in [*support_names, model_file]:
             fetch_model(name, model_dir)
+        print(json.dumps(status(), ensure_ascii=False))
+        return 0
+    if mode == "remove":
+        if len(sys.argv) < 3:
+            print("usage: models_worker.py remove <language>", file=sys.stderr)
+            return 2
+        ui_code = sys.argv[2].strip()
+        code = kit_code(ui_code)
+        if ui_code not in UI_LANGUAGES or code is None:
+            print(f"unsupported language: {ui_code}", file=sys.stderr)
+            return 2
+        model_file = MODEL_FILES[code]
+        target = cache_dir / model_file
+        try:
+            target.unlink()
+        except FileNotFoundError:
+            pass
         print(json.dumps(status(), ensure_ascii=False))
         return 0
     print(f"unknown mode: {mode}", file=sys.stderr)
