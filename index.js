@@ -16,8 +16,12 @@ const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000
 const STATUS_START = '<!-- tinyasr-status:start -->'
 const STATUS_END = '<!-- tinyasr-status:end -->'
 const LANGUAGE_LABELS = {
-  auto: '自动识别', zh: '中文', en: 'English', yue: '粤语', ja: '日本語', ko: '한국어',
-  es: 'Español', fr: 'Français', de: 'Deutsch', ru: 'Русский', pt: 'Português',
+  auto: '自动识别', zh: '中文', en: '英语', yue: '粤语', ja: '日语', ko: '韩语',
+  es: '西班牙语', fr: '法语', de: '德语', ru: '俄语', pt: '葡萄牙语',
+}
+const LANGUAGE_LABELS_EN = {
+  auto: 'detect automatically', zh: 'Chinese', en: 'English', yue: 'Cantonese', ja: 'Japanese', ko: 'Korean',
+  es: 'Spanish', fr: 'French', de: 'German', ru: 'Russian', pt: 'Portuguese',
 }
 
 export const name = 'tinyasr-speech'
@@ -211,8 +215,10 @@ export function apply(ctx, config = {}) {
         location: 'host-local',
         languages: encodeLanguages(),
         setupEstimate: {
-          recommendedDiskBytes: 500 * 1024 * 1024,
-          expectedMemoryBytes: 256 * 1024 * 1024,
+          // The official Voice input UI always formats this as GB. Round decimal byte values
+          // keep its display to 0.5 GB / 0.25 GB instead of long binary-derived decimals.
+          recommendedDiskBytes: 500_000_000,
+          expectedMemoryBytes: 250_000_000,
           minimumMinutes: 1,
           maximumMinutes: 30,
         },
@@ -241,8 +247,9 @@ export function apply(ctx, config = {}) {
             return
           }
           if (input.language && input.language !== 'auto' && !downloaded.includes(input.language)) {
-            const label = LANGUAGE_LABELS[input.language] ?? input.language
-            reject(new Error('TinyASR 的 ' + label + ' 模型未下载，请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 下载后再用。/ The ' + label + ' model for TinyASR is not downloaded. Download it in Plugins → TinyASR speech-to-text → Speech recognition models.'))
+            const labelZh = LANGUAGE_LABELS[input.language] ?? input.language
+            const labelEn = LANGUAGE_LABELS_EN[input.language] ?? input.language
+            reject(new Error('TinyASR 的 ' + labelZh + ' 模型未下载，请在 插件（Plugins）→ TinyASR 本地语音转写 → 语音识别模型 下载后再用。/ The ' + labelEn + ' model for TinyASR is not downloaded. Download it in Plugins → TinyASR speech-to-text → Speech recognition models.'))
             return
           }
           const started = Date.now()

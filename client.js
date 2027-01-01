@@ -17,10 +17,32 @@ window.__ModuleLoader__.load({
       ['es', 'Español'], ['fr', 'Français'], ['de', 'Deutsch'], ['ru', 'Русский'], ['pt', 'Português'],
     ]
     const LABELS = Object.fromEntries(LANGUAGES)
+    const LANGUAGE_NAMES = {
+      zh: { auto: '自动识别', zh: '中文', en: '英语', yue: '粤语', ja: '日语', ko: '韩语', es: '西班牙语', fr: '法语', de: '德语', ru: '俄语', pt: '葡萄牙语' },
+      en: { auto: 'Detect automatically', zh: 'Chinese', en: 'English', yue: 'Cantonese', ja: 'Japanese', ko: 'Korean', es: 'Spanish', fr: 'French', de: 'German', ru: 'Russian', pt: 'Portuguese' },
+      ja: { auto: '自動検出', zh: '中国語', en: '英語', yue: '広東語', ja: '日本語', ko: '韓国語', es: 'スペイン語', fr: 'フランス語', de: 'ドイツ語', ru: 'ロシア語', pt: 'ポルトガル語' },
+      es: { auto: 'Detectar automáticamente', zh: 'chino', en: 'ingles', yue: 'cantonés', ja: 'japonés', ko: 'coreano', es: 'español', fr: 'francés', de: 'alemán', ru: 'ruso', pt: 'portugués' },
+      fr: { auto: 'Détecter automatiquement', zh: 'Chinois', en: 'Anglais', yue: 'Cantonais', ja: 'Japonais', ko: 'Coréen', es: 'Espagnol', fr: 'Français', de: 'Allemand', ru: 'Russe', pt: 'Portugais' },
+      de: { auto: 'Automatisch erkennen', zh: 'Chinesisch', en: 'Englisch', yue: 'Kantonesisch', ja: 'Japanisch', ko: 'Koreanisch', es: 'Spanisch', fr: 'Französisch', de: 'Deutsch', ru: 'Russisch', pt: 'Portugiesisch' },
+      ru: { auto: 'Определять автоматически', zh: 'Китайский', en: 'Английский', yue: 'Кантонский', ja: 'Японский', ko: 'Корейский', es: 'Испанский', fr: 'Французский', de: 'Немецкий', ru: 'Русский', pt: 'Португальский' },
+      pt: { auto: 'Detectar automaticamente', zh: 'Chinês', en: 'Inglês', yue: 'cantonês', ja: 'Japonês', ko: 'Coreano', es: 'espanhol', fr: 'francês', de: 'alemão', ru: 'russo', pt: 'português' },
+    }
+    function withLanguageNames(base, locale) {
+      const names = LANGUAGE_NAMES[locale] || LANGUAGE_NAMES.en
+      const labels = {}
+      for (const [code] of LANGUAGES) labels['lang_' + code] = names[code] || LABELS[code] || code
+      return { ...base, ...labels, languageAuto: names.auto || base.languageAuto || 'Auto-detect' }
+    }
+    function languageLabel(t, code) {
+      if (!code) return ''
+      const key = 'lang_' + code
+      const value = t(key)
+      return value && value !== key ? value : (LABELS[code] || code)
+    }
     const zh = {
       title: '语音识别模型',
       hint: '模型只在点击“下载”后获取，不会在启动或识别时自动下载。语音输入的语言列表会保留本插件声明的全部语言类别（默认 10 种）；DSH 目前不支持把单个语言选项置灰，未下载的语言仍会出现在列表里。选中未下载的语言时，TinyASR 不会再显示“已就绪”，而是提示需要先下载模型。首次下载任意语言会一并下载共用的 VAD、语种识别和分段模型。下载后请在语音输入里把“识别服务”选为 TinyASR。',
-      sharedHint: '部分语言共用同一个模型文件：English / Русский、Español / Português、Français / Deutsch；卸载其中一个会同时删除共用它的语言模型，这些语言会一起变成未下载。',
+      sharedHint: '部分语言共用同一个模型文件：{g1}、{g2}、{g3}；卸载其中一个会同时删除共用它的语言模型，这些语言会一起变成未下载。',
       summary: '已下载 {downloaded} / {total} 个语言模型',
       downloaded: '已下载',
       notDownloaded: '未下载',
@@ -55,7 +77,7 @@ window.__ModuleLoader__.load({
     const en = {
       title: 'Speech recognition models',
       hint: 'Models are downloaded only when you click Download; they are never downloaded automatically at startup or during recognition. The Voice input language list keeps every language this plugin declares (10 by default); DSH does not currently support disabling individual language options, so undownloaded languages stay listed. Selecting an undownloaded language with TinyASR selected makes the official card ask to download the model instead of showing Ready. Downloading any language also fetches the shared VAD, language-ID and paragraph models. After downloading, set Recognition service to TinyASR in Voice input.',
-      sharedHint: 'Some languages share one model file: English / Русский, Español / Português, Français / Deutsch. Removing one language deletes the shared file, so every language using it becomes undownloaded too.',
+      sharedHint: 'Some languages share one model file: {g1}, {g2}, {g3}. Removing one language deletes the shared file, so every language using it becomes undownloaded too.',
       summary: '{downloaded} / {total} language models downloaded',
       downloaded: 'Downloaded',
       notDownloaded: 'Not downloaded',
@@ -143,7 +165,7 @@ window.__ModuleLoader__.load({
       const offeredCodes = provider && Array.isArray(provider.languages)
         ? LANGUAGES.map(([code]) => code).filter((code) => provider.languages.includes(code))
         : LANGUAGES.map(([code]) => code)
-      const languages = offeredCodes.map((code) => [code, LABELS[code] || code])
+      const languages = offeredCodes.map((code) => [code, languageLabel(t, code)])
       const prep = (provider && provider.preparation) || { phase: 'ready' }
       const activePhase = ['checking', 'loading', 'waking', 'downloading', 'cancelling'].includes(prep.phase)
       const removing = removingCode !== '' && prep.phase === 'checking'
@@ -190,7 +212,7 @@ window.__ModuleLoader__.load({
         const confirmingThis = confirming === code
         const partners = (SHARED_WITH[code] || []).filter((other) => downloaded.has(other))
         const confirmation = partners.length
-          ? format(t('confirmRemoveShared'), { language: label, partners: partners.map((other) => LABELS[other] || other).join(' / ') })
+          ? format(t('confirmRemoveShared'), { language: label, partners: partners.map((other) => languageLabel(t, other)).join(' / ') })
           : format(t('confirmRemove'), { language: label })
         const children = [
           h('span', { key: 'name', style: nameStyle }, label, h('span', { style: codeStyle }, code)),
@@ -213,6 +235,12 @@ window.__ModuleLoader__.load({
       const providerError = provider ? '' : t('noProvider')
       const failureMessage = actionError || status.error || (prep.phase === 'failed' ? format(t('failed'), { message: prep.message || '' }) : '')
 
+      const sharedGroups = [
+        languageLabel(t, 'en') + ' / ' + languageLabel(t, 'ru'),
+        languageLabel(t, 'es') + ' / ' + languageLabel(t, 'pt'),
+        languageLabel(t, 'fr') + ' / ' + languageLabel(t, 'de'),
+      ]
+
       return h('section', { style: sectionStyle, 'aria-label': t('title') },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
           h('h3', { style: titleStyle }, t('title')),
@@ -221,11 +249,11 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', style: buttonStyle(locked, false), disabled: locked, 'aria-label': t('reload'), onClick: () => { void run(() => props.rescan()) } }, t('reload')),
         ),
         h('p', { style: textStyle }, t('hint')),
-        h('p', { style: textStyle }, t('sharedHint')),
+        h('p', { style: textStyle }, format(t('sharedHint'), { g1: sharedGroups[0], g2: sharedGroups[1], g3: sharedGroups[2] })),
         error && h('p', { style: errorStyle, role: 'alert' }, format(t('loadFailed'), { message: error })),
         providerError && h('p', { style: errorStyle, role: 'alert' }, providerError),
         provider && h('p', { style: textStyle }, format(t('summary'), { downloaded: downloaded.size, total: languages.length })),
-        provider && prep.phase === 'downloading' && h('p', { style: textStyle, 'aria-live': 'polite' }, format(t('downloading'), { language: LABELS[prep.resource] || prep.resource })),
+        provider && prep.phase === 'downloading' && h('p', { style: textStyle, 'aria-live': 'polite' }, format(t('downloading'), { language: languageLabel(t, prep.resource) })),
         provider && prep.phase === 'checking' && activePhase && h('p', { style: textStyle, 'aria-live': 'polite' }, removing ? t('removing') : t('loading')),
         busy && !activePhase && h('p', { style: textStyle, 'aria-live': 'polite' }, t('busy')),
         failureMessage && h('p', { style: errorStyle, role: 'alert' }, failureMessage),
@@ -252,7 +280,7 @@ window.__ModuleLoader__.load({
       const offeredCodes = provider && Array.isArray(provider.languages)
         ? LANGUAGES.map(([code]) => code).filter((code) => provider.languages.includes(code))
         : LANGUAGES.map(([code]) => code)
-      const languages = offeredCodes.map((code) => [code, LABELS[code] || code])
+      const languages = offeredCodes.map((code) => [code, languageLabel(t, code)])
       const prep = (provider && provider.preparation) || { phase: 'ready' }
       const activePhase = ['checking', 'loading', 'waking', 'downloading', 'cancelling'].includes(prep.phase)
       const selection = catalog && catalog.selection ? catalog.selection : null
@@ -268,7 +296,7 @@ window.__ModuleLoader__.load({
       const autoNoModels = selectedIsTiny && selectedCode === 'auto' && downloaded.size === 0
       const selectedLanguageLabel = selectedCode === 'auto'
         ? t('languageAuto')
-        : (LABELS[selectedCode] || selectedCode) + (selectedOffered ? ' · ' + (downloaded.has(selectedCode) ? t('downloaded') : t('notDownloaded')) : '')
+        : languageLabel(t, selectedCode) + (selectedOffered ? ' · ' + (downloaded.has(selectedCode) ? t('downloaded') : t('notDownloaded')) : '')
 
       React.useEffect(() => {
         if (!activePhase) return undefined
@@ -304,7 +332,7 @@ window.__ModuleLoader__.load({
         selection && h('p', { style: textStyle }, format(t('currentService'), { provider: selectedProviderName || '—' })),
         selection && h('p', { style: textStyle }, format(t('currentLanguage'), { language: selectedLanguageLabel })),
         providerMismatch && h('p', { style: warningStyle, role: 'alert' }, t('providerMismatch')),
-        selectedMissing && h('p', { style: warningStyle, role: 'alert' }, format(t('languageMismatch'), { language: LABELS[selectedCode] || selectedCode })),
+        selectedMissing && h('p', { style: warningStyle, role: 'alert' }, format(t('languageMismatch'), { language: languageLabel(t, selectedCode) })),
         autoNoModels && h('p', { style: warningStyle, role: 'alert' }, t('autoNoModels')),
         provider === undefined && catalog && h('p', { style: warningStyle, role: 'alert' }, t('noProvider')),
         provider && h('p', { style: textStyle }, format(t('voiceSummary'), { downloaded: downloaded.size, total: languages.length })),
@@ -320,7 +348,16 @@ window.__ModuleLoader__.load({
     return {
       inject: ['remote', 'remote:speech', 'slots', 'locale'],
       apply(ctx) {
-        const dictionaries = { zh, en, ja: en, es: en, fr: en, de: en, ru: en, pt: en }
+        const dictionaries = {
+          zh: withLanguageNames(zh, 'zh'),
+          en: withLanguageNames(en, 'en'),
+          ja: withLanguageNames(en, 'ja'),
+          es: withLanguageNames(en, 'es'),
+          fr: withLanguageNames(en, 'fr'),
+          de: withLanguageNames(en, 'de'),
+          ru: withLanguageNames(en, 'ru'),
+          pt: withLanguageNames(en, 'pt'),
+        }
         ctx.effect(() => ctx.locale.register(NS, dictionaries))
         const t = ctx.locale.bind(NS)
         const actions = {
