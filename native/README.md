@@ -1,11 +1,11 @@
 # Native workers
 
-This directory contains two Windows x64 workers compiled from C. The Host uses them by default when every file they need is present; Python remains the fallback and still handles model inventory, downloads, and removals.
+This directory contains two Windows x64 workers compiled from C. The Host uses them for all recognition. Python is no longer a recognition fallback; it only handles model inventory, downloads, removals, and locating tinyasr.dll.
 
 - `win32-x64/tinyasr-worker.exe` — from `NativeWorker.c`; an explicit/fixed language only. It loads that one model and does not use `tinylid`.
-- `win32-x64/tinyasr-worker-auto.exe` — from `NativeAutoWorker.c`; automatic recognition. It ports the Python worker's energy VAD, language windows, `tinylid_detect` calls, per-language model loading, and segmented text joining to C.
+- `win32-x64/tinyasr-worker-auto.exe` — from `NativeAutoWorker.c`; automatic recognition. It ports the legacy Python worker's energy VAD, language windows, `tinylid_detect` calls, per-language model loading, and segmented text joining to C.
 
-Both workers read a 16 kHz mono PCM16 WAV from stdin, use the `tinyasr.dll` C API (version 10), and print the same JSON shape as the Python worker. They do not use Python, NumPy, or PyAV.
+Both workers read a 16 kHz mono PCM16 WAV from stdin, use the `tinyasr.dll` C API (version 10), and print the same JSON shape as the legacy Python worker. They do not use Python, NumPy, or PyAV.
 
 `tinyasr.dll`, VAD, `tinylid.bin`, the paragraph model, and speech models are **not bundled here**. The Host gets their resolved paths from `models_worker.py status` (the DLL comes from the user's installed `tinyasr-kit`) and passes them to the worker. Paths are read from `wmain` on the wide Windows command line and converted to UTF-8 for the C API; `TINYASR_DLL` is read with `GetEnvironmentVariableW`. Chinese and other Unicode paths work.
 
@@ -23,7 +23,7 @@ Automatic recognition:
 tinyasr-worker-auto.exe <vad.onnx> <tinylid.bin> <paragraph.tpar|-> <threads> <language> <model.tzf> [<language> <model.tzf> ...]
 ```
 
-`TINYASR_DLL` may point at `tinyasr.dll`; otherwise Windows searches for the DLL name. In auto mode, `TINYASR_PAD_S`, `TINYASR_LANG_GAP_S`, and `TINYASR_MIN_WINDOW_S` adjust segmentation exactly like the Python worker, and `TINYASR_MAX_MODELS` limits the number of cached language models (the worker's own default is 4). The plugin Host passes `TINYASR_MAX_MODELS=1` by default for lowest memory; setting `nativeAutoModels` to 2–4 keeps more models loaded to reduce reloading during frequent switches.
+`TINYASR_DLL` may point at `tinyasr.dll`; otherwise Windows searches for the DLL name. In auto mode, `TINYASR_PAD_S`, `TINYASR_LANG_GAP_S`, and `TINYASR_MIN_WINDOW_S` adjust segmentation exactly like the legacy Python worker, and `TINYASR_MAX_MODELS` limits the number of cached language models (the worker's own default is 4). The plugin Host passes `TINYASR_MAX_MODELS=1` by default for lowest memory; setting `nativeAutoModels` to 2–4 keeps more models loaded to reduce reloading during frequent switches.
 
 ## Rebuild
 

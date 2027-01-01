@@ -6,7 +6,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const WORKER = join(HERE, 'stt_worker.py')
 const MODELS_WORKER = join(HERE, 'models_worker.py')
 const NATIVE_WORKER = join(HERE, 'native', 'win32-x64', 'tinyasr-worker.exe')
 const NATIVE_AUTO_WORKER = join(HERE, 'native', 'win32-x64', 'tinyasr-worker-auto.exe')
@@ -215,9 +214,6 @@ export function apply(ctx, config = {}) {
   const modelDir = typeof config.modelDir === 'string' && config.modelDir.trim()
     ? config.modelDir.trim()
     : (process.env.TINYASR_MODEL_DIR || '')
-  const nativeDisabled = config.nativeWorker === false || config.nativeWorker === 'false'
-    || process.env.TINYASR_NATIVE_WORKER === '0'
-  const nativeAllowed = NATIVE_PLATFORM && !nativeDisabled
   const nativeAutoModelsRaw = config.nativeAutoModels !== undefined && config.nativeAutoModels !== null && config.nativeAutoModels !== ''
     ? config.nativeAutoModels
     : (process.env.TINYASR_NATIVE_AUTO_MODELS ?? '1')
@@ -288,13 +284,21 @@ export function apply(ctx, config = {}) {
     initialStatusLoaded = true
   }
 
-  // Use the native C workers only when the bundled executable and every file they need are
-  // present. Anything missing (other platforms, no DLL/model, opt-out) keeps the Python path.
+  // Recognition is native C only. Model scanning, downloads, removals, and locating
+  // tinyasr.dll still use models_worker.py and tinyasr-kit.
+  function nativeUnavailable(detail) {
+    throw new Error('TinyASR 原生识别组件不可用（' + detail + '）。请确认插件文件完整，并确认 tinyasr-kit 提供的 tinyasr.dll 与模型文件存在。/ TinyASR native recognition is unavailable (' + detail + '). Check the plugin files and the tinyasr.dll and model files provided by tinyasr-kit.')
+  }
+
   function nativeInvocation(language) {
-    if (!nativeAllowed || !language || language === 'auto' || !nativeInfo) return null
+    if (!NATIVE_PLATFORM) nativeUnavailable('requires Windows x64')
+    if (!nativeInfo) nativeUnavailable('model status is not ready')
     const model = nativeInfo.models?.[language]
-    if (!model || !nativeInfo.dll || !nativeInfo.vad) return null
-    if (!existsSync(NATIVE_WORKER) || !existsSync(nativeInfo.dll) || !existsSync(nativeInfo.vad) || !existsSync(model.model)) return null
+    if (!model || !nativeInfo.dll || !nativeInfo.vad) nativeUnavailable('missing model paths')
+    if (!existsSync(NATIVE_WORKER)) nativeUnavailable('missing tinyasr-worker.exe')
+    if (!existsSync(nativeInfo.dll)) nativeUnavailable('missing tinyasr.dll')
+    if (!existsSync(nativeInfo.vad)) nativeUnavailable('missing VAD model')
+    if (!existsSync(model.model)) nativeUnavailable('missing language model')
     const args = [
       model.language,
       model.model,
@@ -307,17 +311,22 @@ export function apply(ctx, config = {}) {
   }
 
   function nativeAutoInvocation() {
-    if (!nativeAllowed || !nativeInfo) return null
-    if (!nativeInfo.dll || !nativeInfo.vad || !nativeInfo.languageId) return null
-    if (!existsSync(NATIVE_AUTO_WORKER) || !existsSync(nativeInfo.dll) || !existsSync(nativeInfo.vad) || !existsSync(nativeInfo.languageId)) return null
+    if (!NATIVE_PLATFORM) nativeUnavailable('requires Windows x64')
+    if (!nativeInfo) nativeUnavailable('model status is not ready')
+    if (!nativeInfo.dll || !nativeInfo.vad || !nativeInfo.languageId) nativeUnavailable('missing model paths')
+    if (!existsSync(NATIVE_AUTO_WORKER)) nativeUnavailable('missing tinyasr-worker-auto.exe')
+    if (!existsSync(nativeInfo.dll)) nativeUnavailable('missing tinyasr.dll')
+    if (!existsSync(nativeInfo.vad)) nativeUnavailable('missing VAD model')
+    if (!existsSync(nativeInfo.languageId)) nativeUnavailable('missing tinylid model')
     const parts = []
     for (const code of ALL_LANGUAGES) {
       if (!downloaded.includes(code)) continue
       const model = nativeInfo.models?.[code]
-      if (!model || !existsSync(model.model)) return null
+      if (!model) nativeUnavailable('no native model for ' + code)
+      if (!existsSync(model.model)) nativeUnavailable('missing language model')
       parts.push(model.language, model.model)
     }
-    if (parts.length === 0) return null
+    if (parts.length === 0) nativeUnavailable('no downloaded language models')
     const threads = nativeThreads() || nativeDefaultThreads
     const paragraph = nativeInfo.paragraph && existsSync(nativeInfo.paragraph) ? nativeInfo.paragraph : '-'
     return {
@@ -391,19 +400,7 @@ export function apply(ctx, config = {}) {
         const started = Date.now()
         const audio = Buffer.from(input.audio.buffer, input.audio.byteOffset, input.audio.byteLength)
         const native = input.language === 'auto' ? nativeAutoInvocation() : nativeInvocation(input.language)
-        if (native) {
-          try {
-            const result = await runTranscription(native.executable, native.args, { ...childEnv, ...native.env }, audio, signal)
-            return { ...result, inferenceSeconds: (Date.now() - started) / 1000 }
-          } catch (error) {
-            if (signal.aborted || error?.tinyasrTimeout) throw error
-            console.warn('[tinyasr-speech] native worker failed; falling back to Python:', error instanceof Error ? error.message : String(error))
-          }
-        }
-        const result = await runTranscription(python, [WORKER, input.language], {
-          ...childEnv,
-          TINYASR_LANGUAGES: input.language === 'auto' ? downloaded.join(',') : input.language,
-        }, audio, signal)
+        const result = await runTranscription(native.executable, native.args, { ...childEnv, ...native.env }, audio, signal)
         return { ...result, inferenceSeconds: (Date.now() - started) / 1000 }
       },
     }

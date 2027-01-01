@@ -663,7 +663,7 @@ static int build_speech_regions(const float *audio, size_t sample_count, double 
     if (p10 * 3.0 > threshold) threshold = p10 * 3.0;
     if (0.002 > threshold) threshold = 0.002;
     for (i = 0; i < frame_count; i++) active[i] = (unsigned char)(rms[i] > threshold);
-    /* Fill short silence gaps, exactly like speech_regions() in stt_worker.py. */
+    /* Fill short silence gaps, exactly like the legacy Python worker's speech_regions(). */
     i = 0;
     while (i < frame_count) {
         if (!active[i]) {
