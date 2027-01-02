@@ -1,7 +1,7 @@
 {
   "name": "dsh-tinyasr-voice",
-  "version": "0.10.0",
-  "description": "Local offline speech-to-text (TinyASR) provider for the DSH Voice input plugin.",
+  "version": "0.10.1",
+  "description": "Local offline speech-to-text (TinyASR) for DSH Voice input, with a personal vocabulary.",
   "license": "MIT",
   "type": "module",
   "exports": {
@@ -21,6 +21,7 @@
     "native",
     "cordis.patch.yml",
     "locale/*.json",
+    "docs",
     "icon.svg",
     "README.md",
     "LICENSE",

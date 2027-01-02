@@ -1,6 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
-  <rect x="14" y="6" width="8" height="14" rx="4" fill="#2f6fb3"/>
-  <path d="M10 17v1a8 8 0 0 0 16 0v-1" fill="none" stroke="#2f6fb3" stroke-width="2.4" stroke-linecap="round"/>
-  <path d="M18 26v4" fill="none" stroke="#2f6fb3" stroke-width="2.4" stroke-linecap="round"/>
-  <path d="M13 30h10" fill="none" stroke="#2f6fb3" stroke-width="2.4" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="tasrBubble" x1="9" y1="8" x2="28" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#67C7FE"/>
+      <stop offset="1" stop-color="#4A65E8"/>
+    </linearGradient>
+  </defs>
+  <path d="M11.5 7.5h13c3.31 0 6 2.69 6 6V21c0 3.31-2.69 6-6 6h-8.1l-5.6 4.1c-.66.49-1.6.01-1.6-.83v-3.4C7.2 25.86 5.5 23.6 5.5 21v-7.5c0-3.31 2.69-6 6-6Z" fill="url(#tasrBubble)"/>
+  <rect x="9.8" y="14.6" width="2.2" height="5.2" rx="1.1" fill="#FFFFFF"/>
+  <rect x="14" y="12.2" width="2.2" height="10" rx="1.1" fill="#FFFFFF"/>
+  <rect x="18.2" y="13.6" width="2.2" height="7.2" rx="1.1" fill="#FFFFFF"/>
+  <path d="M25.4 12c.55 3.1 1.45 4 4.55 4.55-3.1.55-4 1.45-4.55 4.55-.55-3.1-1.45-4-4.55-4.55 3.1-.55 4-1.45 4.55-4.55Z" fill="#FFFFFF"/>
 </svg>

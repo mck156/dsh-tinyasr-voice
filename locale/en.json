@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "TinyASR speech-to-text",
-    "description": "Local offline speech recognition for the DSH Voice input plugin with TinyASR (10 languages). Download or uninstall models on this plugin's page, then select TinyASR as the Recognition service in Voice input. Models are not downloaded automatically."
+    "description": "Local offline recognition for 10 languages; audio and recognition stay on this computer. It learns a personal vocabulary and, with after-send maintenance on, an auxiliary model may refine it (text only, never audio). Download models here and set Recognition service to TinyASR in Voice input.",
+    "detail": "docs/DETAIL.md"
   }
 }

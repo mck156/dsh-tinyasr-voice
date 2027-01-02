@@ -157,12 +157,12 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随�
 
 ## 文件结构
 
- - `index.js`：DSH Host 插件，向 `ctx.speechToText` 注册 `tinyasr-local`（显示名 TinyASR）；查询已下载模型、监听当前识别服务/语言并据此计算准备状态、按页面请求运行 `models_worker.py`（下载或卸载）、每次识别启动内置 C worker（Windows x64 固定语言或自动识别）。导出 `Config` schema，让 `nativeAutoModels`、`personalLearning` 和 `personalCurator` 成为可实时更新的 DSH 设置。监听 `session/event`，只从带浏览器 prompt 标识的真人 `user/message` 积累个人词库，识别前把词库作为 `TINYASR_CONTEXT_TITLE`/`TINYASR_CONTEXT_DESCRIPTION` 传给 C worker；provider 的 `info.personalLexicon` 暴露词条计数，`info.personalCurator` 暴露辅助模型槽位状态。`personalCurator` 开启时，在一轮正常结束后异步调用 DSH 辅助模型整理词库（串行、超时 45 秒、最多排队 8 个、校验后才写入、清空词库使在途任务失效）。已下载集合编码在 `info.languages` 中 `auto` 的位置（官方语言菜单按固定顺序渲染，因此显示不受影响）；固定语言只把该语言传给 worker，自动识别把全部已下载语言作为候选（模型按需加载，C 默认缓存 1 个，可用 nativeAutoModels 调至 4）
- - `client.js`：DSH Client 插件，注册到 `plugins.bundle.config`（插件详情页的“语音识别模型”列表，支持下载、取消、卸载模型、“自动识别的模型缓存”1–4 选择器，以及个人词库的自动学习开关、词条计数、清空入口、发送后自动整理开关、上次整理摘要和撤销按钮）和 `plugins.detail.section`（官方 Voice input 详情页的“TinyASR 模型状态”，显示当前识别服务/语言、已下载集合、同一缓存选择器和同一套个人词库控件），通过 `configForms` 保存 `nativeAutoModels`、`personalLearning` 与 `personalCurator`，通过现有 speech Remote 触发下载/卸载/取消/重新扫描，还可打开本插件的模型管理页
- - `personal_lexicon.js`：只用 Node.js 标准库的本地个人词库：消息提取、去重计数、容量上限、上下文分段（多词短语/标识符拆词）、防抖原子写盘、清空和读取容错；保存词条、纠错映射、已确认标记和最近一次自动改动的撤销记录，不保存原始消息或录音
+- `index.js`：DSH Host 插件，向 `ctx.speechToText` 注册 `tinyasr-local`（显示名 TinyASR）；查询已下载模型、监听当前识别服务/语言并据此计算准备状态、按页面请求运行 `models_worker.py`（下载或卸载）、每次识别启动内置 C worker（Windows x64 固定语言或自动识别）。导出 `Config` schema，让 `nativeAutoModels`、`personalLearning` 和 `personalCurator` 成为可实时更新的 DSH 设置。监听 `session/event`，只从带浏览器 prompt 标识的真人 `user/message` 积累个人词库，识别前把词库作为 `TINYASR_CONTEXT_TITLE`/`TINYASR_CONTEXT_DESCRIPTION` 传给 C worker；provider 的 `info.personalLexicon` 暴露词条计数，`info.personalCurator` 暴露辅助模型槽位状态。`personalCurator` 开启时，在一轮正常结束后异步调用 DSH 辅助模型整理词库（串行、超时 45 秒、最多排队 8 个、校验后才写入、清空词库使在途任务失效）。已下载集合编码在 `info.languages` 中 `auto` 的位置（官方语言菜单按固定顺序渲染，因此显示不受影响）；固定语言只把该语言传给 worker，自动识别把全部已下载语言作为候选（模型按需加载，C 默认缓存 1 个，可用 nativeAutoModels 调至 4）
+- `client.js`：DSH Client 插件，注册到 `plugins.bundle.config`（插件详情页的“语音识别模型”列表，支持下载、取消、卸载模型、“自动识别的模型缓存”1–4 选择器，以及个人词库的自动学习开关、词条计数、清空入口、发送后自动整理开关、上次整理摘要和撤销按钮）和 `plugins.detail.section`（官方 Voice input 详情页的“TinyASR 模型状态”，显示当前识别服务/语言、已下载集合、同一缓存选择器和同一套个人词库控件），通过 `configForms` 保存 `nativeAutoModels`、`personalLearning` 与 `personalCurator`，通过现有 speech Remote 触发下载/卸载/取消/重新扫描，还可打开本插件的模型管理页
+- `personal_lexicon.js`：只用 Node.js 标准库的本地个人词库：消息提取、去重计数、容量上限、上下文分段（多词短语/标识符拆词）、防抖原子写盘、清空和读取容错；保存词条、纠错映射、已确认标记和最近一次自动改动的撤销记录，不保存原始消息或录音
 - `personal_curator.js`：只用 Node.js 标准库的模型整理辅助：构造词库整理请求（限制文本/词条数量、防提示注入）、解析模型返回的 JSON、通过 DSH 辅助模型流式调用并收集结果；不直接修改词库
 - `models_worker.py`：只用 Python 标准库的模型管理 helper（`status` / `download <language>` / `remove <language>`）；读取 `models_manifest.json`，下载时校验 sha256，`status` 返回内置 DLL、VAD、tinylid、段落模型和已解析的模型路径
 - `models_manifest.json`：TinyASR 0.2.0 对应的固定模型清单（HF revision、下载大小、sha256、10 种界面语言到模型文件/语言代码的映射）
 - `native/`：Windows x64 固定语言/自动识别 C worker 的源码和可执行文件、内置 TinyASR 0.2.0 API 11 `tinyasr.dll`、构建记录 `tinyasr-build.json`、上游许可证、构建脚本和说明（见 `native/README.md`）
- - `cordis.patch.yml`：bundle patch，插入行 `speech-to-text-tinyasr` 和辅助模型任务偏好行 `auxiliary-model-tinyasr-vocabulary`
-- `locale/`、`icon.svg`：插件显示名称/描述和图标
+- `cordis.patch.yml`：bundle patch，插入行 `speech-to-text-tinyasr` 和辅助模型任务偏好行 `auxiliary-model-tinyasr-vocabulary`
+- `locale/`、`icon.svg`、`docs/`：插件名称/描述、图标，以及插件详情页“概述”使用的单图文档（`docs/DETAIL.md`、`docs/DETAIL.zh.md` 与共用的 `docs/preview.svg`）；概述不再回退显示本 README，完整说明仍在本文件
