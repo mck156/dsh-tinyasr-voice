@@ -1,13 +1,15 @@
 # Native workers
 
-This directory contains two Windows x64 workers compiled from C. The Host uses them for all recognition. Python is no longer a recognition fallback; it only handles model inventory, downloads, removals, and locating tinyasr.dll.
+This directory contains two Windows x64 workers compiled from C and the bundled TinyASR runtime DLL. The Host uses the workers for all recognition. Python is no longer a recognition fallback; it only runs the model-management helper for inventory, downloads, and removals.
 
 - `win32-x64/tinyasr-worker.exe` — from `NativeWorker.c`; an explicit/fixed language only. It loads that one model and does not use `tinylid`.
 - `win32-x64/tinyasr-worker-auto.exe` — from `NativeAutoWorker.c`; automatic recognition. It ports the legacy Python worker's energy VAD, language windows, `tinylid_detect` calls, per-language model loading, and segmented text joining to C.
+- `win32-x64/tinyasr.dll` — TinyASR 0.2.0 with C API version 11, built from official upstream commit `1aeee83863b9fd795a8b994965d379735dfdab67` for the 0.8.0 test branch.
+- `LICENSE-tinyasr.txt` — the upstream Apache License 2.0 text for the bundled DLL and models.
 
-Both workers read a 16 kHz mono PCM16 WAV from stdin, use the `tinyasr.dll` C API (version 10), and print the same JSON shape as the legacy Python worker. They do not use Python, NumPy, or PyAV.
+Both workers read a 16 kHz mono PCM16 WAV from stdin, use the `tinyasr.dll` C API (version 11), and print the same JSON shape as the legacy Python worker. They do not use Python, NumPy, or PyAV.
 
-`tinyasr.dll`, VAD, `tinylid.bin`, the paragraph model, and speech models are **not bundled here**. The Host gets their resolved paths from `models_worker.py status` (the DLL comes from the user's installed `tinyasr-kit`) and passes them to the worker. Paths are read from `wmain` on the wide Windows command line and converted to UTF-8 for the C API; `TINYASR_DLL` is read with `GetEnvironmentVariableW`. Chinese and other Unicode paths work.
+`tinyasr.dll` is now bundled here. VAD, `tinylid.bin`, the paragraph model, and the speech models are **not bundled**; the Host gets their resolved paths from `models_worker.py status` and the speech models are downloaded from the pinned manifest when the user asks. Paths are read from `wmain` on the wide Windows command line and converted to UTF-8 for the C API; `TINYASR_DLL` is read with `GetEnvironmentVariableW`. Chinese and other Unicode paths work.
 
 ## Usage
 
@@ -23,22 +25,32 @@ Automatic recognition:
 tinyasr-worker-auto.exe <vad.onnx> <tinylid.bin> <paragraph.tpar|-> <threads> <language> <model.tzf> [<language> <model.tzf> ...]
 ```
 
-`TINYASR_DLL` may point at `tinyasr.dll`; otherwise Windows searches for the DLL name. In auto mode, `TINYASR_PAD_S`, `TINYASR_LANG_GAP_S`, and `TINYASR_MIN_WINDOW_S` adjust segmentation exactly like the legacy Python worker, and `TINYASR_MAX_MODELS` limits the number of cached language models (the worker's own default is 4). The plugin Host passes `TINYASR_MAX_MODELS=1` by default for lowest memory; setting `nativeAutoModels` to 2–4 keeps more models loaded to reduce reloading during frequent switches.
+`TINYASR_DLL` can point at `tinyasr.dll`; the Host sets it to the bundled file. In auto mode, `TINYASR_PAD_S`, `TINYASR_LANG_GAP_S`, and `TINYASR_MIN_WINDOW_S` adjust segmentation exactly like the legacy Python worker, and `TINYASR_MAX_MODELS` limits the number of cached language models (the worker's own default is 4). The plugin Host passes `TINYASR_MAX_MODELS=1` by default for lowest memory; setting `nativeAutoModels` to 2–4 keeps more models loaded to reduce reloading during frequent switches. `TINYASR_DEBUG=1` writes per-window language-identification diagnostics to stderr.
 
-## Rebuild
+## Bundled TinyASR DLL
 
-The committed x64 binaries were built with Tiny C Compiler 0.9.27 for Windows x64 and the full WinAPI headers from the official TCC `winapi-full-for-0.9.27.zip` package. From the repository root:
+The bundled DLL was built from https://github.com/dkaraush/tinyasr at commit `1aeee83863b9fd795a8b994965d379735dfdab67` using the minimal Rust 1.101.0 `x86_64-pc-windows-gnu` toolchain:
+
+```text
+cargo rustc --release --lib --features c-api --crate-type cdylib
+```
+
+The upstream crate has no third-party Rust dependencies. The 0.8.0 test branch used the GNU toolchain, producing a 1,847,919-byte DLL (SHA-256 `90c31b82fd4481cbf14ac15ee9ea1843ae3a4d7ad5f139639d183ebabe1b0e44`). For a stable public release, rebuild the DLL with the MSVC toolchain (as `tinyasr-kit` does), verify `tinyasr_version() == 11`, and update this hash and the release notes.
+
+## Rebuild workers
+
+The committed x64 worker binaries were built with Tiny C Compiler 0.9.27 for Windows x64 and the full WinAPI headers from the official TCC `winapi-full-for-0.9.27.zip` package. From the repository root:
 
 ```text
 build.cmd C:\path\to\tcc
 build-auto.cmd C:\path\to\tcc
 ```
 
-The directory passed to the build scripts must contain `tcc.exe`, `lib/`, and `include/` as laid out by the TCC Windows package. Only the compiler is needed to rebuild; it is not shipped with the plugin. TCC's runtime library has unlimited permission to link compiled code into other programs, so the compiled workers can be distributed under this repository's MIT license. See the TCC license at https://github.com/TinyCC/tinycc/blob/mob/lib/libtcc1.c.
+The directory passed to the build scripts must contain `tcc.exe`, `lib/`, and `include/` as laid out by the TCC Windows package. Only the compiler is needed to rebuild the workers; it is not shipped with the plugin. TCC's runtime library has unlimited permission to link compiled code into other programs, so the compiled workers can be distributed under this repository's MIT license. See the TCC license at https://github.com/TinyCC/tinycc/blob/mob/lib/libtcc1.c.
 
 ## Measurements
 
-Same audio and sampling method as the prototype, working set peaks in MB, three runs (median):
+The following numbers are from the 0.1.0 / API 10 period and compare the C workers with the legacy Python worker. They have not been re-measured with the TinyASR 0.2.0 API 11 DLL.
 
 - Fixed Chinese (5.55 s): about **91.0 MB**, versus about 131.8 MB for the Python worker.
 - Auto, Chinese with four downloaded candidates: about **99.3 MB** (cache 4), versus 144.3 MB for Python.

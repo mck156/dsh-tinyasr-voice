@@ -296,10 +296,10 @@ export function apply(ctx, config = {}) {
     initialStatusLoaded = true
   }
 
-  // Recognition is native C only. Model scanning, downloads, removals, and locating
-  // tinyasr.dll still use models_worker.py and tinyasr-kit.
+  // Recognition is native C only. Model scanning, downloads, and removals use the
+  // plugin's bundled Python helper, model manifest, and tinyasr.dll.
   function nativeUnavailable(detail) {
-    throw new Error('TinyASR 原生识别组件不可用（' + detail + '）。请确认插件文件完整，并确认 tinyasr-kit 提供的 tinyasr.dll 与模型文件存在。/ TinyASR native recognition is unavailable (' + detail + '). Check the plugin files and the tinyasr.dll and model files provided by tinyasr-kit.')
+    throw new Error('TinyASR 原生识别组件不可用（' + detail + '）。请确认插件文件完整，并确认内置的 tinyasr.dll 与模型文件存在。/ TinyASR native recognition is unavailable (' + detail + '). Check the plugin files and the bundled tinyasr.dll and model files exist.')
   }
 
   function nativeInvocation(language) {

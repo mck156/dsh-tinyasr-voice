@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <math.h>
 
-#define API_VERSION 10
+#define API_VERSION 11
 #define ERROR_SIZE 512
 #define CHUNK_SAMPLES 80000
 #define SAMPLE_RATE 16000

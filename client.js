@@ -10,7 +10,6 @@ window.__ModuleLoader__.load({
     /** Host Loader row id, which is also this plugin's settings namespace. */
     const CONFIG_ID = 'speech-to-text-tinyasr'
     const SHARED_WITH = {
-      en: ['ru'], ru: ['en'],
       es: ['pt'], pt: ['es'],
       fr: ['de'], de: ['fr'],
     }
@@ -44,7 +43,7 @@ window.__ModuleLoader__.load({
     const zh = {
       title: '语音识别模型',
       hint: '模型只在点击“下载”后获取，不会在启动或识别时自动下载。语音输入的语言列表会保留本插件声明的全部语言类别（默认 10 种）；DSH 目前不支持把单个语言选项置灰，未下载的语言仍会出现在列表里。选中未下载的语言时，TinyASR 不会再显示“已就绪”，而是提示需要先下载模型。首次下载任意语言会一并下载共用的 VAD、语种识别和分段模型。下载后请在语音输入里把“识别服务”选为 TinyASR。',
-      sharedHint: '部分语言共用同一个模型文件：{g1}、{g2}、{g3}；卸载其中一个会同时删除共用它的语言模型，这些语言会一起变成未下载。',
+      sharedHint: '部分语言共用同一个模型文件：{g1}、{g2}；卸载其中一个会同时删除共用它的语言模型，这些语言会一起变成未下载。',
       summary: '已下载 {downloaded} / {total} 个语言模型',
       downloaded: '已下载',
       notDownloaded: '未下载',
@@ -88,7 +87,7 @@ window.__ModuleLoader__.load({
     const en = {
       title: 'Speech recognition models',
       hint: 'Models are downloaded only when you click Download; they are never downloaded automatically at startup or during recognition. The Voice input language list keeps every language this plugin declares (10 by default); DSH does not currently support disabling individual language options, so undownloaded languages stay listed. Selecting an undownloaded language with TinyASR selected makes the official card ask to download the model instead of showing Ready. Downloading any language also fetches the shared VAD, language-ID and paragraph models. After downloading, set Recognition service to TinyASR in Voice input.',
-      sharedHint: 'Some languages share one model file: {g1}, {g2}, {g3}. Removing one language deletes the shared file, so every language using it becomes undownloaded too.',
+      sharedHint: 'Some languages share one model file: {g1}, {g2}. Removing one language deletes the shared file, so every language using it becomes undownloaded too.',
       summary: '{downloaded} / {total} language models downloaded',
       downloaded: 'Downloaded',
       notDownloaded: 'Not downloaded',
@@ -332,7 +331,6 @@ window.__ModuleLoader__.load({
       const failureMessage = actionError || status.error || (prep.phase === 'failed' ? format(t('failed'), { message: prep.message || '' }) : '')
 
       const sharedGroups = [
-        languageLabel(t, 'en') + ' / ' + languageLabel(t, 'ru'),
         languageLabel(t, 'es') + ' / ' + languageLabel(t, 'pt'),
         languageLabel(t, 'fr') + ' / ' + languageLabel(t, 'de'),
       ]
@@ -345,7 +343,7 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', style: buttonStyle(locked, false), disabled: locked, 'aria-label': t('reload'), onClick: () => { void run(() => props.rescan()) } }, t('reload')),
         ),
         h('p', { style: textStyle }, t('hint')),
-        h('p', { style: textStyle }, format(t('sharedHint'), { g1: sharedGroups[0], g2: sharedGroups[1], g3: sharedGroups[2] })),
+        h('p', { style: textStyle }, format(t('sharedHint'), { g1: sharedGroups[0], g2: sharedGroups[1] })),
         h(AutoCacheSetting, { key: 'auto-cache', t, autoCache: props.autoCache }),
         error && h('p', { style: errorStyle, role: 'alert' }, format(t('loadFailed'), { message: error })),
         providerError && h('p', { style: errorStyle, role: 'alert' }, providerError),
