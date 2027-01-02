@@ -8,7 +8,7 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随�
 - DSH 的语音输入目前是实验性功能，本插件依赖它的内部 `speechToText` 接口和 provider 契约；其它 DSH 版本（更老或更新）**未测试，可能不兼容**。
 - `package.json` 声明 `engines.dsh: ^0.4.1-alpha.1`（DSH 0.4.x 范围内允许加载），但只有 0.4.1-alpha.1 实测过。
 - 需要先启用 DSH 官方的 **Voice input** 插件（它提供语音输入界面和 `speechToText` 服务）。
-- **Windows x64 的固定语言和自动识别均由随插件内置的 C worker 完成，没有 Python 识别回退。** 插件已内置 `tinyasr.dll`（API 11）；Python 仍然必需，但只用于模型扫描、下载和卸载，识别进程不加载 Python。
+- **Windows x64 的固定语言和自动识别均由随插件内置的 C worker 完成，没有 Python 识别回退。** 插件已内置 `tinyasr.dll`（API 11，MSVC 静态 CRT 构建，无需额外 VC++ 运行库）；Python 仍然必需，但只用于模型扫描、下载和卸载，识别进程不加载 Python。
 
 ## 前置条件
 
@@ -105,7 +105,6 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随�
 - 受 DSH `0.4.1-alpha.1` 语音输入界面限制，无法把未下载的语言选项置灰或禁用；本插件保留全部语言类别，但 provider 的就绪状态会按当前所选语言计算（识别服务为 TinyASR 且选中未下载的明确语言时不再显示已就绪，而是提示需要下载模型）。
 - 语音输入的“自动（推荐）”不会自动选中第三方 provider TinyASR，需要在“识别服务”里手动选择 TinyASR。
 - 固定语言模式使用中文模型时仍可能输出英文（模型本身允许中英混写）；自动识别对短促、安静、含糊或带噪的中文片段可能判错语种。详见“语言与自动识别”一节。
-- 0.8.0 试验分支内置的 `tinyasr.dll` 目前由 Rust 1.101.0 GNU 工具链从上游 0.2.0 构建（API 11）；正式发布前建议用 MSVC 工具链重新构建并更新校验信息。
 
 ## 卸载
 
@@ -122,6 +121,6 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随�
 - `client.js`：DSH Client 插件，注册到 `plugins.bundle.config`（插件详情页的“语音识别模型”列表，支持下载、取消、卸载模型和“自动识别的模型缓存”1–4 选择器）和 `plugins.detail.section`（官方 Voice input 详情页的“TinyASR 模型状态”，显示当前识别服务/语言、已下载集合和同一个缓存选择器），通过 `configForms` 保存 `nativeAutoModels`，通过现有 speech Remote 触发下载/卸载/取消/重新扫描，还可打开本插件的模型管理页
 - `models_worker.py`：只用 Python 标准库的模型管理 helper（`status` / `download <language>` / `remove <language>`）；读取 `models_manifest.json`，下载时校验 sha256，`status` 返回内置 DLL、VAD、tinylid、段落模型和已解析的模型路径
 - `models_manifest.json`：TinyASR 0.2.0 对应的固定模型清单（HF revision、下载大小、sha256、10 种界面语言到模型文件/语言代码的映射）
-- `native/`：Windows x64 固定语言/自动识别 C worker 的源码和可执行文件、内置 TinyASR 0.2.0 API 11 `tinyasr.dll`、上游许可证、构建脚本和说明（见 `native/README.md`）
+- `native/`：Windows x64 固定语言/自动识别 C worker 的源码和可执行文件、内置 TinyASR 0.2.0 API 11 `tinyasr.dll`、构建记录 `tinyasr-build.json`、上游许可证、构建脚本和说明（见 `native/README.md`）
 - `cordis.patch.yml`：bundle patch，插入行 `speech-to-text-tinyasr`
 - `locale/`、`icon.svg`：插件显示名称/描述和图标

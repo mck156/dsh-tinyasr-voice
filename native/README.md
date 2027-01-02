@@ -4,7 +4,7 @@ This directory contains two Windows x64 workers compiled from C and the bundled 
 
 - `win32-x64/tinyasr-worker.exe` — from `NativeWorker.c`; an explicit/fixed language only. It loads that one model and does not use `tinylid`.
 - `win32-x64/tinyasr-worker-auto.exe` — from `NativeAutoWorker.c`; automatic recognition. It ports the legacy Python worker's energy VAD, language windows, `tinylid_detect` calls, per-language model loading, and segmented text joining to C.
-- `win32-x64/tinyasr.dll` — TinyASR 0.2.0 with C API version 11, built from official upstream commit `1aeee83863b9fd795a8b994965d379735dfdab67` for the 0.8.0 test branch.
+- `win32-x64/tinyasr.dll` — TinyASR 0.2.0 with C API version 11, built from official upstream commit `1aeee83863b9fd795a8b994965d379735dfdab67` for 0.8.0.
 - `LICENSE-tinyasr.txt` — the upstream Apache License 2.0 text for the bundled DLL and models.
 
 Both workers read a 16 kHz mono PCM16 WAV from stdin, use the `tinyasr.dll` C API (version 11), and print the same JSON shape as the legacy Python worker. They do not use Python, NumPy, or PyAV.
@@ -35,7 +35,7 @@ The bundled DLL was built from https://github.com/dkaraush/tinyasr at commit `1a
 cargo rustc --release --lib --features c-api --crate-type cdylib
 ```
 
-The upstream crate has no third-party Rust dependencies. The 0.8.0 test branch used the GNU toolchain, producing a 1,847,919-byte DLL (SHA-256 `90c31b82fd4481cbf14ac15ee9ea1843ae3a4d7ad5f139639d183ebabe1b0e44`). For a stable public release, rebuild the DLL with the MSVC toolchain (as `tinyasr-kit` does), verify `tinyasr_version() == 11`, and update this hash and the release notes.
+The upstream crate has no third-party Rust dependencies. The 0.8.0 DLL was built with Rust 1.101.0 `x86_64-pc-windows-msvc` and `RUSTFLAGS=-C target-feature=+crt-static`; it is 1,565,184 bytes (SHA-256 `bfb6377e7ed5861d73b8eae1d6693c5aa4a99084ed17d8197ea6674a2df65e4a`), imports only Windows system DLLs (KERNEL32, ntdll, api-ms-win-core-synch-l1-2-0), and reports API version 11. Build provenance is recorded in `tinyasr-build.json`; the workflow run is https://github.com/mck156/dsh-tinyasr-voice/actions/runs/53321984436. For future versions, rebuild with MSVC, verify `tinyasr_version()`, and update the hash and provenance.
 
 ## Rebuild workers
 

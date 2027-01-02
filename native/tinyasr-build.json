@@ -1,0 +1,11 @@
+{
+  "sourceRepository": "dkaraush/tinyasr",
+  "sourceCommit": "1aeee83863b9fd795a8b994965d379735dfdab67",
+  "rustToolchain": "rustc 1.101.0 (4fe83d837 2026-12-22)\nbinary: rustc\ncommit-hash: 4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25\ncommit-date: 2026-12-22\nhost: x86_64-pc-windows-msvc\nrelease: 1.101.0\nLLVM version: 23.1.8",
+  "rustflags": "-C target-feature=+crt-static",
+  "build": "cargo rustc --release --lib --features c-api --crate-type cdylib",
+  "size": 1565184,
+  "sha256": "bfb6377e7ed5861d73b8eae1d6693c5aa4a99084ed17d8197ea6674a2df65e4a",
+  "builtAt": "2027-01-02T16:08:12.2886165Z",
+  "workflowRun": "https://github.com/mck156/dsh-tinyasr-voice/actions/runs/53321984436"
+}
