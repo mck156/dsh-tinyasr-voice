@@ -473,6 +473,8 @@ static int g_max_models = 4;
 static ModelEntry g_model_cache[MAX_MODELS];
 static int g_model_count = 0;
 static unsigned long g_use_clock = 0;
+/* Optional diagnostics: TINYASR_DEBUG=1 logs per-window language decisions to stderr. */
+static int g_debug = 0;
 
 static version_fn g_version;
 static load_file_fn g_load_file;
@@ -873,6 +875,7 @@ static int detect_language(const float *samples, size_t sample_count, char *out,
         if (chunk > DETECTION_WINDOW) chunk = DETECTION_WINDOW;
         out[0] = 0;
         status = g_tinylid_detect(g_lid, samples + offset, chunk, g_candidate_csv, out, out_size, &probability);
+        if (g_debug) fprintf(stderr, "lid offset=%zu samples=%zu status=%d probability=%.6f out=%s\n", offset, chunk, status, (double)probability, status > 0 ? out : "-");
         if (status < 0) fail("language identification failed");
         if (status) {
             out[out_size - 1] = 0;
@@ -897,6 +900,11 @@ static void transcribe_auto(const float *samples, size_t sample_count, Buffer *t
     buffer_init(&language);
     region_count = build_speech_regions(samples, sample_count, pad_s, &regions);
     window_count = build_windows(regions, (size_t)region_count, lang_gap_s, &windows);
+    if (g_debug) {
+        int di;
+        fprintf(stderr, "auto samples=%zu pad=%.3f gap=%.3f min=%.3f regions=%d windows=%d\n", sample_count, pad_s, lang_gap_s, min_window_s, region_count, window_count);
+        for (di = 0; di < window_count; di++) fprintf(stderr, "window %d start=%.3f end=%.3f duration=%.3f\n", di, (double)windows[di].start / SAMPLE_RATE, (double)windows[di].end / SAMPLE_RATE, (double)(windows[di].end - windows[di].start) / SAMPLE_RATE);
+    }
     if (window_count <= 1) {
         char detected[64];
         char *code = NULL;
@@ -950,6 +958,7 @@ static void transcribe_auto(const float *samples, size_t sample_count, Buffer *t
                 last_span_window = -2;
                 continue;
             }
+            if (g_debug) fprintf(stderr, "window %d -> %s\n", i, code);
             if (previous) free(previous);
             previous = code;
             if (span_count > 0 && last_span_window == i - 1 && strcmp(spans[span_count - 1].language, code) == 0) {
@@ -1151,6 +1160,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     if (g_candidate_count == 0) fail("at least one language and model are required");
     g_max_models = environment_positive_int(L"TINYASR_MAX_MODELS", 4);
+    g_debug = environment_positive_int(L"TINYASR_DEBUG", 0);
     if (g_max_models > MAX_MODELS) fail("TINYASR_MAX_MODELS is too large");
     if (g_max_models > g_candidate_count) g_max_models = g_candidate_count;
     for (i = 0; i < g_candidate_count; i++) csv_length += strlen(g_candidates[i].language) + 1;

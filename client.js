@@ -7,6 +7,8 @@ window.__ModuleLoader__.load({
     const PROVIDER_ID = 'tinyasr-local'
     const VOICE_BUNDLE = '@deepseek-ai/dsh-experimental-voice-input-bundle'
     const BUNDLE_ID = 'dsh-tinyasr-voice'
+    /** Host Loader row id, which is also this plugin's settings namespace. */
+    const CONFIG_ID = 'speech-to-text-tinyasr'
     const SHARED_WITH = {
       en: ['ru'], ru: ['en'],
       es: ['pt'], pt: ['es'],
@@ -73,6 +75,15 @@ window.__ModuleLoader__.load({
       languageMismatch: '当前识别语言 {language} 的模型未下载，TinyASR 当前未就绪。请在模型管理页下载，或点击官方卡片里的准备按钮。',
       autoNoModels: '当前识别语言为自动识别，但还没有下载任何语言模型，自动识别暂时无法使用。',
       openModels: '打开模型管理',
+      autoCacheTitle: '自动识别的模型缓存',
+      autoCacheHint: '自动识别时，最多同时在内存里保留几个语言模型。缓存 1 个最省内存；缓存 4 个在频繁切换语言时更快，但会占用更多内存。改动立即生效。',
+      autoCacheLoading: '正在读取缓存设置…',
+      autoCacheUnavailable: '现在无法读取或保存缓存设置（插件配置服务不可用）。',
+      autoCacheCurrent: '当前：缓存 {count} 个模型',
+      autoCacheSaving: '正在保存…',
+      autoCacheReadOnly: '当前配置是只读的，不能在这里修改。',
+      autoCacheSaveFailed: '保存失败，缓存数没有改变。',
+      autoCacheOption: '{count} 个',
     }
     const en = {
       title: 'Speech recognition models',
@@ -108,6 +119,15 @@ window.__ModuleLoader__.load({
       languageMismatch: 'The model for the current recognition language, {language}, is not downloaded, so TinyASR is not ready. Download it on the model page or use the preparation button on the official card.',
       autoNoModels: 'The current recognition language is Auto-detect, but no language models are downloaded, so auto-detection cannot be used yet.',
       openModels: 'Open model manager',
+      autoCacheTitle: 'Model cache for automatic recognition',
+      autoCacheHint: 'How many language models automatic recognition keeps in memory at once. Caching 1 uses the least memory; caching 4 is faster when you switch languages often, but uses more memory. Changes take effect immediately.',
+      autoCacheLoading: 'Reading the cache setting…',
+      autoCacheUnavailable: 'The cache setting is not available right now (plugin configuration service unavailable).',
+      autoCacheCurrent: 'Current: {count} model(s) cached',
+      autoCacheSaving: 'Saving…',
+      autoCacheReadOnly: 'This configuration is read-only; it cannot be changed here.',
+      autoCacheSaveFailed: 'Could not save; the cache size was not changed.',
+      autoCacheOption: '{count}',
     }
 
     function format(template, values) {
@@ -150,6 +170,82 @@ window.__ModuleLoader__.load({
         )
       }, [refresh, subscribeCatalog])
       return { catalog, error, refresh }
+    }
+
+    /** Live nativeAutoModels setting shared by both plugin pages. */
+    function AutoCacheSetting(props) {
+      const t = props.t || ((key) => key)
+      const cache = props.autoCache || null
+      const form = cache && cache.form ? cache.form : null
+      const readSnapshot = () => {
+        if (!form || typeof form.getSnapshot !== 'function') return null
+        try { return form.getSnapshot() } catch { return null }
+      }
+      const [snapshot, setSnapshot] = React.useState(readSnapshot)
+      const [pending, setPending] = React.useState(0)
+      const [failed, setFailed] = React.useState(false)
+
+      React.useEffect(() => {
+        if (!form) return undefined
+        const update = () => {
+          try { setSnapshot(form.getSnapshot()) } catch {}
+        }
+        update()
+        if (typeof form.subscribe !== 'function') return undefined
+        return form.subscribe(update)
+      }, [form])
+
+      const value = snapshot && snapshot.status === 'ready' && snapshot.value ? snapshot.value.nativeAutoModels : undefined
+      const current = typeof value === 'number' ? value : undefined
+      const writable = !!(snapshot && snapshot.status === 'ready' && snapshot.writable)
+      const saving = pending !== 0
+      const choose = (count) => {
+        if (!cache || typeof cache.save !== 'function' || !writable || saving || current === count) return
+        setPending(count)
+        setFailed(false)
+        void Promise.resolve(cache.save(count)).then((saved) => {
+          setPending(0)
+          setFailed(!saved)
+        }, () => {
+          setPending(0)
+          setFailed(true)
+        })
+      }
+
+      const titleStyle = { margin: '0 0 4px', fontSize: '13px', fontWeight: 600 }
+      const textStyle = { margin: '4px 0', fontSize: '12px', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' }
+      const warningStyle = { ...textStyle, color: 'var(--dsw-alias-state-error-primary)' }
+      const optionStyle = (active, disabled) => ({
+        minWidth: '40px', fontSize: '12px', padding: '4px 10px', borderRadius: '6px',
+        border: '1px solid ' + (active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)'),
+        background: active ? 'var(--dsw-alias-bg-layer-2)' : 'var(--dsw-alias-bg-base)',
+        color: 'var(--dsw-alias-label-primary)', fontWeight: active ? 600 : 400,
+        cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.55 : 1,
+      })
+      const status = snapshot ? snapshot.status : 'loading'
+      return h('div', {
+        style: { marginTop: '12px', padding: '10px 12px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px', background: 'var(--dsw-alias-bg-base)' },
+        'aria-label': t('autoCacheTitle'),
+      },
+        h('h4', { style: titleStyle }, t('autoCacheTitle')),
+        h('p', { style: textStyle }, t('autoCacheHint')),
+        form && status === 'loading' && h('p', { style: textStyle, 'aria-live': 'polite' }, t('autoCacheLoading')),
+        (!form || status === 'unavailable') && h('p', { style: warningStyle }, t('autoCacheUnavailable')),
+        current !== undefined && h('div', { role: 'group', 'aria-label': t('autoCacheTitle'), style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
+          [1, 2, 3, 4].map((count) => h('button', {
+            key: count,
+            type: 'button',
+            'aria-pressed': current === count,
+            'aria-label': format(t('autoCacheOption'), { count }),
+            style: optionStyle(current === count, !writable || saving),
+            disabled: !writable || saving,
+            onClick: () => choose(count),
+          }, format(t('autoCacheOption'), { count }))),
+        ),
+        current !== undefined && h('p', { style: textStyle, 'aria-live': 'polite' }, format(t('autoCacheCurrent'), { count: current }) + (saving ? ' · ' + t('autoCacheSaving') : '')),
+        current !== undefined && snapshot && !snapshot.writable && h('p', { style: textStyle }, t('autoCacheReadOnly')),
+        failed && h('p', { style: warningStyle, role: 'alert' }, t('autoCacheSaveFailed')),
+      )
     }
 
     function ModelManager(props) {
@@ -250,6 +346,7 @@ window.__ModuleLoader__.load({
         ),
         h('p', { style: textStyle }, t('hint')),
         h('p', { style: textStyle }, format(t('sharedHint'), { g1: sharedGroups[0], g2: sharedGroups[1], g3: sharedGroups[2] })),
+        h(AutoCacheSetting, { key: 'auto-cache', t, autoCache: props.autoCache }),
         error && h('p', { style: errorStyle, role: 'alert' }, format(t('loadFailed'), { message: error })),
         providerError && h('p', { style: errorStyle, role: 'alert' }, providerError),
         provider && h('p', { style: textStyle }, format(t('summary'), { downloaded: downloaded.size, total: languages.length })),
@@ -336,6 +433,7 @@ window.__ModuleLoader__.load({
         autoNoModels && h('p', { style: warningStyle, role: 'alert' }, t('autoNoModels')),
         provider === undefined && catalog && h('p', { style: warningStyle, role: 'alert' }, t('noProvider')),
         provider && h('p', { style: textStyle }, format(t('voiceSummary'), { downloaded: downloaded.size, total: languages.length })),
+        h(AutoCacheSetting, { key: 'auto-cache', t, autoCache: props.autoCache }),
         provider && h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' } },
           languages.map(([code, label]) => h('span', { key: code, style: badgeStyle(downloaded.has(code)) }, label + ' · ' + (downloaded.has(code) ? t('downloaded') : t('notDownloaded')))),
         ),
@@ -346,7 +444,7 @@ window.__ModuleLoader__.load({
       )
     }
     return {
-      inject: ['remote', 'remote:speech', 'slots', 'locale'],
+      inject: ['remote', 'remote:speech', 'slots', 'locale', 'configForms'],
       apply(ctx) {
         const dictionaries = {
           zh: withLanguageNames(zh, 'zh'),
@@ -360,8 +458,20 @@ window.__ModuleLoader__.load({
         }
         ctx.effect(() => ctx.locale.register(NS, dictionaries))
         const t = ctx.locale.bind(NS)
+        let autoCacheForm = null
+        try {
+          const forms = ctx.configForms || (typeof ctx.get === 'function' ? ctx.get('configForms') : undefined)
+          if (forms && typeof forms.get === 'function') autoCacheForm = forms.get(CONFIG_ID)
+        } catch {}
         const actions = {
           t,
+          autoCache: {
+            form: autoCacheForm,
+            save: async (count) => {
+              if (!autoCacheForm) return false
+              try { return await autoCacheForm.set('nativeAutoModels', count) } catch { return false }
+            },
+          },
           loadCatalog: async () => {
             const result = await ctx.remote.speech.catalog()
             if (!result.ok) throw result.error

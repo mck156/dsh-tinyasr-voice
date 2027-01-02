@@ -1,5 +1,6 @@
 /** DSH Host plugin: register a local tinyasr recognizer with speechToText. */
 import { spawn } from 'node:child_process'
+import z from '@deepseek-ai/schemastery'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -27,8 +28,24 @@ const LANGUAGE_LABELS_EN = {
   es: 'Spanish', fr: 'French', de: 'German', ru: 'Russian', pt: 'Portuguese',
 }
 
+function autoModelCount(value, fallback = 1) {
+  const parsed = Number.parseInt(String(value ?? ''), 10)
+  return Number.isFinite(parsed) ? Math.min(4, Math.max(1, parsed)) : fallback
+}
+function envAutoModelCount() {
+  return autoModelCount(process.env.TINYASR_NATIVE_AUTO_MODELS, 1)
+}
+const DEFAULT_NATIVE_AUTO_MODELS = envAutoModelCount()
+
 export const name = 'tinyasr-speech'
 export const inject = ['speechToText']
+export const Config = z.object({
+  python: z.string().default(''),
+  modelDir: z.string().default(''),
+  languages: z.array(z.string()).default([]),
+  noteFile: z.string().default(''),
+  nativeAutoModels: z.natural().min(1).max(4).default(DEFAULT_NATIVE_AUTO_MODELS).volatile(),
+})
 
 function stripStatus(text) {
   const startMarker = '\n' + STATUS_START + '\n'
@@ -214,11 +231,6 @@ export function apply(ctx, config = {}) {
   const modelDir = typeof config.modelDir === 'string' && config.modelDir.trim()
     ? config.modelDir.trim()
     : (process.env.TINYASR_MODEL_DIR || '')
-  const nativeAutoModelsRaw = config.nativeAutoModels !== undefined && config.nativeAutoModels !== null && config.nativeAutoModels !== ''
-    ? config.nativeAutoModels
-    : (process.env.TINYASR_NATIVE_AUTO_MODELS ?? '1')
-  const nativeAutoModelsValue = Number.parseInt(String(nativeAutoModelsRaw), 10)
-  const nativeAutoModels = Number.isFinite(nativeAutoModelsValue) ? Math.min(4, Math.max(1, nativeAutoModelsValue)) : 1
   const nativeDefaultThreads = String(Math.min(4, Math.max(1, cpus().length || 1)))
   const noteFile = typeof config.noteFile === 'string' ? config.noteFile.trim() : ''
   const requested = Array.isArray(config.languages) && config.languages.length ? config.languages : ALL_LANGUAGES
@@ -332,13 +344,19 @@ export function apply(ctx, config = {}) {
     return {
       executable: NATIVE_AUTO_WORKER,
       args: [nativeInfo.vad, nativeInfo.languageId, paragraph, threads, ...parts],
-      env: { TINYASR_DLL: nativeInfo.dll, TINYASR_MAX_MODELS: String(nativeAutoModels) },
+      env: { TINYASR_DLL: nativeInfo.dll, TINYASR_MAX_MODELS: String(nativeAutoModels()) },
     }
   }
 
   function nativeThreads() {
     const value = String(process.env.TINYASR_THREADS ?? '').trim()
     return /^[1-9]\d*$/.test(value) ? value : ''
+  }
+
+  function nativeAutoModels() {
+    const raw = config.nativeAutoModels
+    const value = raw && typeof raw.get === 'function' ? raw.get() : raw
+    return autoModelCount(value, envAutoModelCount())
   }
 
   function busyPhase() {
