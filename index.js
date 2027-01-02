@@ -6,6 +6,7 @@ import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createPersonalLexicon } from './personal_lexicon.js'
+import { buildCuratorRequest, parseCuratorProposal, requestCuratorProposal } from './personal_curator.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MODELS_WORKER = join(HERE, 'models_worker.py')
@@ -16,6 +17,25 @@ const PROVIDER_ID = 'tinyasr-local'
 const ALL_LANGUAGES = ['zh', 'en', 'yue', 'ja', 'ko', 'es', 'fr', 'de', 'ru', 'pt']
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024
 const PERSONAL_CLEAR_SOURCE = 'personal-clear'
+const PERSONAL_UNDO_SOURCE = 'personal-undo-curator'
+const VOCABULARY_TASK = {
+  id: 'tinyasr-vocabulary',
+  label: {
+    en: 'TinyASR personal vocabulary',
+    zh: 'TinyASR 个人词库',
+    ja: 'TinyASR パーソナル語彙',
+    de: 'TinyASR persönliches Vokabular',
+    es: 'Vocabulario personal de TinyASR',
+    fr: 'Vocabulaire personnel TinyASR',
+    pt: 'Vocabulário pessoal do TinyASR',
+    ru: 'Личный словарь TinyASR',
+  },
+  defaultModel: 'auxiliary',
+  defaultEffort: 'lowest',
+  notice: 'sessionLog',
+}
+const CURATOR_TIMEOUT_MS = 45_000
+const CURATOR_MAX_BACKLOG = 8
 const TIMEOUT_MS = 300_000
 const STATUS_TIMEOUT_MS = 120_000
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000
@@ -48,6 +68,7 @@ export const Config = z.object({
   noteFile: z.string().default(''),
   nativeAutoModels: z.natural().min(1).max(4).default(DEFAULT_NATIVE_AUTO_MODELS).volatile(),
   personalLearning: z.boolean().default(true).volatile(),
+  personalCurator: z.boolean().default(false).volatile(),
 })
 
 function stripStatus(text) {
@@ -250,6 +271,13 @@ export function apply(ctx, config = {}) {
   }
   const personal = createPersonalLexicon()
   let registeredInfo = null
+  let curatorSupport = 'pending'
+  let curatorEpoch = 0
+  let curatorBacklog = 0
+  let curatorQueue = Promise.resolve()
+  const curatorStates = new Map()
+  const curatorLifetime = new AbortController()
+  let vocabularySlotPromise = null
 
   let downloaded = []
   let nativeInfo = null
@@ -279,8 +307,22 @@ export function apply(ctx, config = {}) {
     return value !== false
   }
 
+  function personalCuratorEnabled() {
+    const value = config.personalCurator
+    if (value && typeof value.get === 'function') return value.get() === true
+    return value === true
+  }
+
+  function serviceOf(name) {
+    try { return typeof ctx.get === 'function' ? ctx.get(name) : undefined } catch { return undefined }
+  }
+
   function personalStatus() {
     return personal.snapshot()
+  }
+
+  function personalCuratorStatus() {
+    return { available: curatorSupport === 'ready', state: curatorSupport }
   }
 
   // Publishing the unchanged preparation state is enough to make the official
@@ -288,25 +330,192 @@ export function apply(ctx, config = {}) {
   function publishPersonalStatus() {
     if (!registeredInfo) return
     registeredInfo.personalLexicon = personalStatus()
+    registeredInfo.personalCurator = personalCuratorStatus()
     publishPreparation()
   }
 
-  function handleSessionEvent(session, event) {
-    if (disposed) return
-    if (!event || event.type !== 'user/message') return
-    if (session && session.header && session.header.origin === 'subagent') return
-    const data = event.data
-    if (!data || !data.source || data.source.kind !== 'user') return
-    // A browser prompt echoes its prompt RPC identity. Automated goal/attachment
-    // follow-ups use source.kind 'user' without that identity, so they are skipped.
-    if (typeof data.source.rpcId !== 'string' || !data.source.rpcId) return
-    if (!personalLearningEnabled()) return
-    const content = Array.isArray(data.content) ? data.content : []
-    const text = content
+  function extractTextContent(content) {
+    return (Array.isArray(content) ? content : [])
       .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
       .map((block) => block.text)
       .join('\n')
+  }
+
+  function directUserText(data) {
+    if (!data || !data.source || data.source.kind !== 'user') return ''
+    // A browser prompt echoes its prompt RPC identity. Automated goal/attachment
+    // follow-ups use source.kind 'user' without that identity, so they are skipped.
+    if (typeof data.source.rpcId !== 'string' || !data.source.rpcId) return ''
+    return extractTextContent(data.content)
+  }
+
+  function curatorState(sessionId) {
+    let state = curatorStates.get(sessionId)
+    if (!state) {
+      state = { route: null, turn: null }
+      curatorStates.set(sessionId, state)
+    }
+    return state
+  }
+
+  function startVocabularySlot() {
+    if (vocabularySlotPromise) return vocabularySlotPromise
+    const service = serviceOf('auxiliaryModel')
+    if (!service) {
+      if (curatorSupport !== 'unavailable') {
+        curatorSupport = 'unavailable'
+        if (!disposed) publishPersonalStatus()
+      }
+      // Do not cache this miss: the auxiliary-model service can start after this plugin.
+      return Promise.resolve(null)
+    }
+    vocabularySlotPromise = (async () => {
+      try {
+        let AuxiliaryModel = null
+        try {
+          const module = await import('@deepseek-ai/dsh-auxiliary-model')
+          AuxiliaryModel = module?.AuxiliaryModel
+        } catch {}
+        if (disposed) return null
+        const owner = AuxiliaryModel || service.constructor
+        if (!owner || typeof owner.bindSlot !== 'function') {
+          curatorSupport = 'unavailable'
+          if (!disposed) publishPersonalStatus()
+          return null
+        }
+        const slot = owner.bindSlot(ctx, VOCABULARY_TASK, 'bundle')
+        if (!slot || typeof slot.resolve !== 'function') {
+          curatorSupport = 'unavailable'
+          if (!disposed) publishPersonalStatus()
+          return null
+        }
+        curatorSupport = 'ready'
+        if (!disposed) publishPersonalStatus()
+        return slot
+      } catch (error) {
+        curatorSupport = 'unavailable'
+        if (!disposed) {
+          console.warn('[tinyasr-speech] vocabulary curator model setup failed:', error instanceof Error ? error.message : String(error))
+          publishPersonalStatus()
+        }
+        return null
+      }
+    })()
+    return vocabularySlotPromise
+  }
+
+  function enqueueCuratorJob(job) {
+    if (disposed || !personalCuratorEnabled() || !personalLearningEnabled()) return
+    if (curatorBacklog >= CURATOR_MAX_BACKLOG) {
+      console.warn('[tinyasr-speech] vocabulary curator is busy; skipping a completed turn')
+      return
+    }
+    curatorBacklog += 1
+    curatorQueue = curatorQueue.then(async () => {
+      try {
+        if (disposed || job.epoch !== curatorEpoch || !personalCuratorEnabled() || !personalLearningEnabled()) return
+        if (!personal.referencesText(job.userText)) return
+        await runCuratorJob(job, job.epoch)
+      } catch (error) {
+        if (!disposed) console.warn('[tinyasr-speech] vocabulary curator failed:', error instanceof Error ? error.message : String(error))
+      } finally {
+        curatorBacklog -= 1
+      }
+    })
+  }
+
+  async function runCuratorJob(job, epoch) {
+    const slot = await startVocabularySlot()
+    if (!slot) return
+    const llm = serviceOf('llm')
+    if (!llm) return
+    if (disposed || epoch !== curatorEpoch || !personalCuratorEnabled() || !personalLearningEnabled()) return
+    if (!personal.referencesText(job.userText)) return
+    const request = buildCuratorRequest({
+      userText: job.userText, assistantText: job.assistantText, lexicon: personal.exportData(),
+    })
+    const signal = AbortSignal.any([curatorLifetime.signal, AbortSignal.timeout(CURATOR_TIMEOUT_MS)])
+    let response
+    try {
+      response = await requestCuratorProposal({
+        llm, slot, primary: job.route, system: request.system, prompt: request.prompt, signal,
+      })
+    } catch (error) {
+      if (signal.aborted && signal.reason && signal.reason.name === 'TimeoutError') {
+        if (!disposed) console.warn('[tinyasr-speech] vocabulary curator timed out')
+        return
+      }
+      throw error
+    }
+    if (disposed || epoch !== curatorEpoch || !personalCuratorEnabled() || !personalLearningEnabled()) return
+    const proposal = parseCuratorProposal(response.text)
+    if (!proposal) {
+      if (!disposed) console.warn('[tinyasr-speech] vocabulary curator returned invalid JSON; vocabulary left unchanged')
+      return
+    }
+    const route = response.route
+    const model = route && route.provider && route.model ? route.provider + '/' + route.model : null
+    const summary = personal.applyCurator(proposal, {
+      userText: job.userText, assistantText: job.assistantText, now: Date.now(), model,
+    })
+    if (summary) publishPersonalStatus()
+  }
+
+  function observeCuratorEvent(session, event) {
+    if (!session || typeof session.id !== 'string' || !event) return
+    if (event.type === 'turn/start') {
+      const state = curatorState(session.id)
+      state.turn = { userTexts: [], assistantTexts: [], route: state.route }
+      return
+    }
+    if (event.type === 'request/header') {
+      const header = event.data && event.data.header && event.data.header.config
+      if (header && typeof header.provider === 'string' && typeof header.model === 'string') {
+        const state = curatorState(session.id)
+        state.route = { provider: header.provider, model: header.model }
+        if (state.turn) state.turn.route = state.route
+      }
+      return
+    }
+    if (event.type === 'user/message') {
+      const text = directUserText(event.data)
+      if (!text.trim()) return
+      const state = curatorState(session.id)
+      if (!state.turn) state.turn = { userTexts: [], assistantTexts: [], route: state.route }
+      state.turn.userTexts.push(text)
+      return
+    }
+    if (event.type === 'assistant/message') {
+      const state = curatorStates.get(session.id)
+      if (!state || !state.turn || event.data?.interrupted || event.data?.message?.interrupted) return
+      const text = extractTextContent(event.data?.message?.content)
+      if (text.trim()) state.turn.assistantTexts.push(text)
+      return
+    }
+    if (event.type !== 'turn/end') return
+    const state = curatorStates.get(session.id)
+    if (!state) return
+    const turn = state.turn
+    state.turn = null
+    if (!turn || event.data?.reason?.kind !== 'completed') return
+    const userText = turn.userTexts.join('\n').trim()
+    const assistantText = turn.assistantTexts.join('\n\n').trim()
+    if (!userText || !assistantText) return
+    if (!personalCuratorEnabled() || !personalLearningEnabled()) return
+    if (!personal.referencesText(userText)) return
+    enqueueCuratorJob({ userText, assistantText, route: turn.route || state.route || null, epoch: curatorEpoch })
+  }
+
+  function handleSessionEvent(session, event) {
+    if (disposed || !event) return
+    if (session && session.header && session.header.origin === 'subagent') return
+    try { observeCuratorEvent(session, event) } catch (error) {
+      if (!disposed) console.warn('[tinyasr-speech] vocabulary curator event handling failed:', error instanceof Error ? error.message : String(error))
+    }
+    if (event.type !== 'user/message') return
+    const text = directUserText(event.data)
     if (!text.trim()) return
+    if (!personalLearningEnabled()) return
     if (personal.learn(text) > 0) publishPersonalStatus()
   }
 
@@ -426,6 +635,7 @@ export function apply(ctx, config = {}) {
       location: 'host-local',
       languages: encodeLanguages(),
       personalLexicon: personalStatus(),
+      personalCurator: personalCuratorStatus(),
       setupEstimate: {
         // The official Voice input UI always formats this as GB. Round decimal byte values
         // keep its display to 0.5 GB / 0.25 GB instead of long binary-derived decimals.
@@ -445,7 +655,16 @@ export function apply(ctx, config = {}) {
           return () => prepListeners.delete(listener)
         },
         prepare(options) {
+          if (options && options.downloadSource === PERSONAL_UNDO_SOURCE) {
+            try {
+              if (personal.undoCurator()) publishPersonalStatus()
+            } catch (error) {
+              console.warn('[tinyasr-speech] personal vocabulary undo failed:', error instanceof Error ? error.message : String(error))
+            }
+            return
+          }
           if (options && options.downloadSource === PERSONAL_CLEAR_SOURCE) {
+            curatorEpoch += 1
             try {
               personal.clear()
               publishPersonalStatus()
@@ -624,7 +843,11 @@ export function apply(ctx, config = {}) {
   }
   ctx.effect(() => {
     const offSession = typeof ctx.on === 'function' ? ctx.on('session/event', handleSessionEvent) : () => {}
+    const offDisposed = typeof ctx.on === 'function'
+      ? ctx.on('session/disposed', (session) => { if (session && typeof session.id === 'string') curatorStates.delete(session.id) })
+      : () => {}
     unregister = ctx.speechToText.register(buildProvider())
+    void startVocabularySlot()
     const lifetime = new AbortController()
     void (async () => {
       try {
@@ -650,6 +873,9 @@ export function apply(ctx, config = {}) {
     return async () => {
       disposed = true
       if (typeof offSession === 'function') offSession()
+      if (typeof offDisposed === 'function') offDisposed()
+      curatorLifetime.abort(new Error('Plugin disposed'))
+      curatorStates.clear()
       personal.dispose()
       lifetime.abort()
       if (activeDownload) {

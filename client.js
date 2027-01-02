@@ -8,6 +8,7 @@ window.__ModuleLoader__.load({
     const VOICE_BUNDLE = '@deepseek-ai/dsh-experimental-voice-input-bundle'
     const BUNDLE_ID = 'dsh-tinyasr-voice'
     const PERSONAL_CLEAR_SOURCE = 'personal-clear'
+    const PERSONAL_UNDO_SOURCE = 'personal-undo-curator'
     /** Host Loader row id, which is also this plugin's settings namespace. */
     const CONFIG_ID = 'speech-to-text-tinyasr'
     const SHARED_WITH = {
@@ -85,7 +86,7 @@ window.__ModuleLoader__.load({
       autoCacheSaveFailed: '保存失败，缓存数没有改变。',
       autoCacheOption: '{count} 个',
       personalTitle: '个人词库（自动学习）',
-      personalHint: '只从启用后你直接发送的真人消息中自动提取词条，不回扫历史消息；不保存原始消息或录音，也不会上传。词库只存在于本机，不会修改或训练识别模型。',
+      personalHint: '只从启用后你直接发送的真人消息中自动提取词条，不回扫历史消息。本地学习只保存词条、纠错映射和计数，不保存原始消息或录音。只有开启下面的“发送后自动整理词库”时，才会把本轮用户消息、助手回复和相关词条文本发给所选的辅助模型；音频始终不发送。词库只存在于本机，不会修改或训练识别模型。',
       personalUseHint: '下次语音识别会自动把词库作为 TinyASR 的上下文参考。关闭后不再学习，也不会用于识别；有可用词条时会使用更精细的解码，识别会略慢。',
       personalToggle: '自动学习',
       personalOn: '已开启',
@@ -103,6 +104,20 @@ window.__ModuleLoader__.load({
       personalClearNo: '取消',
       personalClearing: '正在清空…',
       personalClearFailed: '清空失败，词库没有改变。',
+      curatorTitle: '发送后自动整理词库',
+      curatorHint: '开启后，每次本轮回复完成，会把用户消息、助手回复和相关词库文本交给单独配置的模型，由它提出新增、替换或删除词条；插件验证后才生效。音频不会发给模型，调用异步进行，不阻塞识别和回复。',
+      curatorModelHint: '词库维护模型由 DSH 辅助模型任务「TinyASR 个人词库」控制：在本插件详情页的模型设置里可单独选择模型，默认跟随共享辅助模型。',
+      curatorToggle: '自动整理词库',
+      curatorOn: '已开启',
+      curatorOff: '已关闭',
+      curatorSaving: '正在保存…',
+      curatorSaveFailed: '保存失败，设置没有改变。',
+      curatorNeedsLearning: '请先开启上面的自动学习。',
+      curatorUnavailable: '当前 DSH 没有可用的辅助模型服务，暂时无法自动整理词库。',
+      curatorLastChange: '上次自动整理：新增 {added}、替换 {replaced}、删除 {removed}',
+      curatorUndo: '撤销上次自动修改',
+      curatorUndoing: '正在撤销…',
+      curatorUndoFailed: '撤销失败，词库没有改变。',
     }
     const en = {
       title: 'Speech recognition models',
@@ -148,7 +163,7 @@ window.__ModuleLoader__.load({
       autoCacheSaveFailed: 'Could not save; the cache size was not changed.',
       autoCacheOption: '{count}',
       personalTitle: 'Personal vocabulary (automatic learning)',
-      personalHint: 'Learns terms only from your own directly sent messages after this setting is on. It does not scan old messages, store original messages or audio, or upload anything. The vocabulary stays on this computer and never modifies or retrains the recognition models.',
+      personalHint: 'Learns terms only from your own directly sent messages after this setting is on, and never scans old messages. Local learning stores only terms, correction mappings, and counts, not original messages or audio. Only when "Organize vocabulary after sending" below is on are this turn\'s user message, assistant reply, and related vocabulary terms sent to the selected auxiliary model; audio is never sent. The vocabulary stays on this computer and never modifies or retrains the recognition models.',
       personalUseHint: 'The vocabulary is used as TinyASR context the next time you dictate. When off, it is neither learned nor used. When terms are available, recognition uses a finer search and is slightly slower.',
       personalToggle: 'Automatic learning',
       personalOn: 'On',
@@ -166,6 +181,20 @@ window.__ModuleLoader__.load({
       personalClearNo: 'Cancel',
       personalClearing: 'Clearing…',
       personalClearFailed: 'Could not clear; the vocabulary was not changed.',
+      curatorTitle: 'Automatic vocabulary maintenance after sending',
+      curatorHint: 'When enabled, after each reply completes, the user message, assistant reply, and related vocabulary text are sent to a separately configured model. It proposes additions, replacements, and removals; the plugin validates them before applying. Audio is never sent, and the call runs asynchronously without blocking recognition or replies.',
+      curatorModelHint: 'The maintenance model is controlled by the DSH auxiliary-model task “TinyASR personal vocabulary”: choose a separate model in this plugin\'s detail page; it defaults to the shared auxiliary model.',
+      curatorToggle: 'Automatic vocabulary maintenance',
+      curatorOn: 'On',
+      curatorOff: 'Off',
+      curatorSaving: 'Saving…',
+      curatorSaveFailed: 'Could not save; the setting was not changed.',
+      curatorNeedsLearning: 'Turn on automatic learning above first.',
+      curatorUnavailable: 'The DSH auxiliary-model service is unavailable, so vocabulary maintenance cannot run right now.',
+      curatorLastChange: 'Last automatic change: {added} added, {replaced} replaced, {removed} removed',
+      curatorUndo: 'Undo last automatic change',
+      curatorUndoing: 'Undoing…',
+      curatorUndoFailed: 'Could not undo; the vocabulary was not changed.',
     }
 
     function format(template, values) {
@@ -301,6 +330,10 @@ window.__ModuleLoader__.load({
       const [confirming, setConfirming] = React.useState(false)
       const [clearing, setClearing] = React.useState(false)
       const [clearFailed, setClearFailed] = React.useState(false)
+      const [curatorPending, setCuratorPending] = React.useState(false)
+      const [curatorFailed, setCuratorFailed] = React.useState(false)
+      const [undoing, setUndoing] = React.useState(false)
+      const [undoFailed, setUndoFailed] = React.useState(false)
 
       React.useEffect(() => {
         if (!form) return undefined
@@ -314,6 +347,8 @@ window.__ModuleLoader__.load({
 
       const value = snapshot && snapshot.status === 'ready' && snapshot.value ? snapshot.value.personalLearning : undefined
       const enabled = value !== false
+      const curatorValue = snapshot && snapshot.status === 'ready' && snapshot.value ? snapshot.value.personalCurator : undefined
+      const curatorEnabled = curatorValue === true
       const writable = !!(snapshot && snapshot.status === 'ready' && snapshot.writable)
       const status = snapshot ? snapshot.status : 'loading'
       const saving = pending
@@ -327,6 +362,29 @@ window.__ModuleLoader__.load({
         }, () => {
           setPending(false)
           setFailed(true)
+        })
+      }
+      const chooseCurator = (next) => {
+        if (!learning || typeof learning.saveCurator !== 'function' || !writable || curatorPending || next === curatorEnabled) return
+        setCuratorPending(true)
+        setCuratorFailed(false)
+        void Promise.resolve(learning.saveCurator(next)).then((saved) => {
+          setCuratorPending(false)
+          setCuratorFailed(!saved)
+        }, () => {
+          setCuratorPending(false)
+          setCuratorFailed(true)
+        })
+      }
+      const undo = () => {
+        if (typeof props.undoPersonal !== 'function' || undoing) return
+        setUndoing(true)
+        setUndoFailed(false)
+        void Promise.resolve(props.undoPersonal()).then(() => {
+          setUndoing(false)
+        }, () => {
+          setUndoing(false)
+          setUndoFailed(true)
         })
       }
       const clear = () => {
@@ -347,6 +405,10 @@ window.__ModuleLoader__.load({
       const activeValue = vocab && vocab.activeCount !== undefined && vocab.activeCount !== null ? Number(vocab.activeCount) : NaN
       const count = Number.isFinite(countValue) ? countValue : undefined
       const active = Number.isFinite(activeValue) ? activeValue : 0
+      const lastCurator = vocab && vocab.lastCurator ? vocab.lastCurator : null
+      const curatorStatus = props.curatorStatus || null
+      const curatorState = curatorStatus && typeof curatorStatus.state === 'string' ? curatorStatus.state : ''
+      const curatorUnavailable = curatorState === 'unavailable'
       const titleStyle = { margin: '0 0 4px', fontSize: '13px', fontWeight: 600 }
       const textStyle = { margin: '4px 0', fontSize: '12px', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' }
       const warningStyle = { ...textStyle, color: 'var(--dsw-alias-state-error-primary)' }
@@ -389,6 +451,41 @@ window.__ModuleLoader__.load({
         count !== undefined && count > 0 && h('p', { style: textStyle, 'aria-live': 'polite' }, format(t('personalCount'), { count, active })),
         count !== undefined && count === 0 && h('p', { style: textStyle, 'aria-live': 'polite' }, t('personalEmpty')),
         snapshot && status === 'ready' && !snapshot.writable && h('p', { style: textStyle }, t('personalReadOnly')),
+        form && status === 'ready' && h('div', {
+          style: { marginTop: '10px', paddingTop: '8px', borderTop: '1px solid var(--dsw-alias-border-l2)' },
+        },
+          h('h5', { style: { margin: '0 0 4px', fontSize: '12px', fontWeight: 600 } }, t('curatorTitle')),
+          h('p', { style: textStyle }, t('curatorHint')),
+          h('p', { style: textStyle }, t('curatorModelHint')),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
+            h('span', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } }, t('curatorToggle')),
+            h('button', {
+              type: 'button',
+              role: 'switch',
+              'aria-checked': curatorEnabled,
+              'aria-label': t('curatorToggle'),
+              style: toggleStyle(curatorEnabled, !writable || curatorPending || !enabled),
+              disabled: !writable || curatorPending || !enabled,
+              onClick: () => { chooseCurator(!curatorEnabled) },
+            }, curatorEnabled ? t('curatorOn') : t('curatorOff')),
+            curatorPending && h('span', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)' }, 'aria-live': 'polite' }, t('curatorSaving')),
+          ),
+          !enabled && h('p', { style: textStyle }, t('curatorNeedsLearning')),
+          curatorUnavailable && h('p', { style: warningStyle, role: 'alert' }, t('curatorUnavailable')),
+          lastCurator && h('p', { style: textStyle, 'aria-live': 'polite' }, format(t('curatorLastChange'), {
+            added: Number.isFinite(Number(lastCurator.added)) ? Number(lastCurator.added) : 0,
+            replaced: Number.isFinite(Number(lastCurator.replaced)) ? Number(lastCurator.replaced) : 0,
+            removed: Number.isFinite(Number(lastCurator.removed)) ? Number(lastCurator.removed) : 0,
+          })),
+          lastCurator && h('button', {
+            type: 'button',
+            style: smallButtonStyle(undoing || clearing, false),
+            disabled: undoing || clearing,
+            onClick: () => { undo() },
+          }, undoing ? t('curatorUndoing') : t('curatorUndo')),
+          curatorFailed && h('p', { style: warningStyle, role: 'alert' }, t('curatorSaveFailed')),
+          undoFailed && h('p', { style: warningStyle, role: 'alert' }, t('curatorUndoFailed')),
+        ),
         count !== undefined && count > 0 && !confirming && h('button', {
           type: 'button',
           style: smallButtonStyle(clearing, true),
@@ -464,6 +561,11 @@ window.__ModuleLoader__.load({
         await props.clearPersonal()
         await refresh()
       }
+      const undoCuratorAndRefresh = async () => {
+        if (typeof props.undoCurator !== 'function') return
+        await props.undoCurator()
+        await refresh()
+      }
 
       const sectionStyle = { marginTop: '16px', padding: '12px 14px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '10px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)' }
       const titleStyle = { margin: '0 0 6px', fontSize: '14px', fontWeight: 600 }
@@ -520,7 +622,7 @@ window.__ModuleLoader__.load({
         h('p', { style: textStyle }, t('hint')),
         h('p', { style: textStyle }, format(t('sharedHint'), { g1: sharedGroups[0], g2: sharedGroups[1] })),
         h(AutoCacheSetting, { key: 'auto-cache', t, autoCache: props.autoCache }),
-        h(PersonalLearningSetting, { key: 'personal-learning', t, personalLearning: props.personalLearning, clearPersonal: clearPersonalAndRefresh, personalLexicon: provider ? provider.personalLexicon : null }),
+        h(PersonalLearningSetting, { key: 'personal-learning', t, personalLearning: props.personalLearning, clearPersonal: clearPersonalAndRefresh, undoPersonal: undoCuratorAndRefresh, curatorStatus: provider ? provider.personalCurator : null, personalLexicon: provider ? provider.personalLexicon : null }),
         error && h('p', { style: errorStyle, role: 'alert' }, format(t('loadFailed'), { message: error })),
         providerError && h('p', { style: errorStyle, role: 'alert' }, providerError),
         provider && h('p', { style: textStyle }, format(t('summary'), { downloaded: downloaded.size, total: languages.length })),
@@ -592,6 +694,11 @@ window.__ModuleLoader__.load({
         await props.clearPersonal()
         await refresh()
       }
+      const undoCuratorAndRefresh = async () => {
+        if (typeof props.undoCurator !== 'function') return
+        await props.undoCurator()
+        await refresh()
+      }
       const sectionStyle = { marginTop: '16px', padding: '12px 14px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '10px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)' }
       const textStyle = { margin: '4px 0', fontSize: '12px', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' }
       const warningStyle = { ...textStyle, color: 'var(--dsw-alias-state-error-primary)' }
@@ -613,7 +720,7 @@ window.__ModuleLoader__.load({
         provider === undefined && catalog && h('p', { style: warningStyle, role: 'alert' }, t('noProvider')),
         provider && h('p', { style: textStyle }, format(t('voiceSummary'), { downloaded: downloaded.size, total: languages.length })),
         h(AutoCacheSetting, { key: 'auto-cache', t, autoCache: props.autoCache }),
-        h(PersonalLearningSetting, { key: 'personal-learning', t, personalLearning: props.personalLearning, clearPersonal: clearPersonalAndRefresh, personalLexicon: provider ? provider.personalLexicon : null }),
+        h(PersonalLearningSetting, { key: 'personal-learning', t, personalLearning: props.personalLearning, clearPersonal: clearPersonalAndRefresh, undoPersonal: undoCuratorAndRefresh, curatorStatus: provider ? provider.personalCurator : null, personalLexicon: provider ? provider.personalLexicon : null }),
         provider && h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' } },
           languages.map(([code, label]) => h('span', { key: code, style: badgeStyle(downloaded.has(code)) }, label + ' · ' + (downloaded.has(code) ? t('downloaded') : t('notDownloaded')))),
         ),
@@ -658,6 +765,10 @@ window.__ModuleLoader__.load({
               if (!autoCacheForm) return false
               try { return await autoCacheForm.set('personalLearning', enabled) } catch { return false }
             },
+            saveCurator: async (enabled) => {
+              if (!autoCacheForm) return false
+              try { return await autoCacheForm.set('personalCurator', enabled) } catch { return false }
+            },
           },
           loadCatalog: async () => {
             const result = await ctx.remote.speech.catalog()
@@ -674,6 +785,10 @@ window.__ModuleLoader__.load({
           },
           clearPersonal: async () => {
             const result = await ctx.remote.speech.prepare(PROVIDER_ID, { downloadSource: PERSONAL_CLEAR_SOURCE })
+            if (!result.ok) throw result.error
+          },
+          undoCurator: async () => {
+            const result = await ctx.remote.speech.prepare(PROVIDER_ID, { downloadSource: PERSONAL_UNDO_SOURCE })
             if (!result.ok) throw result.error
           },
           remove: async (code) => {
