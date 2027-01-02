@@ -9,12 +9,16 @@ import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, 
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-export const PERSONAL_LEXICON_VERSION = 1
+export const PERSONAL_LEXICON_VERSION = 2
 export const PERSONAL_LEXICON_MAX_TERMS = 1200
 export const PERSONAL_LEXICON_MAX_TERM_CHARS = 48
 export const PERSONAL_CONTEXT_MAX_TITLE_WORDS = 48
 export const PERSONAL_CONTEXT_MAX_DESCRIPTION_WORDS = 64
 export const PERSONAL_CONTEXT_MAX_CHARS = 3072
+export const PERSONAL_CURATOR_MAX_ADDS = 4
+export const PERSONAL_CURATOR_MAX_REPLACES = 4
+export const PERSONAL_CURATOR_MAX_REMOVES = 2
+export const PERSONAL_CURATOR_MIN_CONFIDENCE = 0.7
 
 const MAX_MESSAGE_CHARS = 20000
 const MAX_CONTEXT_WORD_CHARS = 32
@@ -275,8 +279,11 @@ export function learnText(lexicon, text, now = Date.now()) {
   if (!candidates.length) return 0
   const time = Number.isFinite(now) ? now : Date.now()
   const terms = lexicon.terms
+  const corrections = lexicon.corrections || {}
+  let changed = 0
   for (const candidate of candidates) {
     const key = candidate.term.toLowerCase()
+    if (corrections[key]) continue
     const previous = terms[key]
     if (previous) {
       previous.count = Math.min(MAX_COUNT, previous.count + 1)
@@ -286,10 +293,13 @@ export function learnText(lexicon, text, now = Date.now()) {
     } else {
       terms[key] = { term: candidate.term, kind: candidate.kind, count: 1, firstSeen: time, lastSeen: time }
     }
+    changed++
   }
-  lexicon.updatedAt = time
-  pruneLexicon(lexicon, time)
-  return candidates.length
+  if (changed > 0) {
+    lexicon.updatedAt = time
+    pruneLexicon(lexicon, time)
+  }
+  return changed
 }
 
 function termScore(entry, now) {
@@ -297,10 +307,11 @@ function termScore(entry, now) {
   const kindWeight = entry.kind === 'technical' ? 3 : entry.kind === 'cjk' ? 1.5 : 1
   const ageDays = Math.max(0, (now - entry.lastSeen) / 86400000)
   const recency = 0.25 + 0.75 * Math.pow(0.5, ageDays / 90)
-  return (1 + Math.log2(count)) * kindWeight * recency
+  return (1 + Math.log2(count)) * kindWeight * recency * (entry.confirmed === true ? 1.8 : 1)
 }
 
 export function isTermActive(entry) {
+  if (entry.confirmed === true) return true
   return entry.kind === 'technical' ? entry.count >= 1 : entry.count >= 2
 }
 
@@ -332,7 +343,7 @@ export function activeTermCount(lexicon, now = Date.now()) {
 }
 
 export function emptyLexicon() {
-  return { version: PERSONAL_LEXICON_VERSION, updatedAt: 0, terms: {} }
+  return { version: PERSONAL_LEXICON_VERSION, updatedAt: 0, terms: {}, corrections: {}, lastCurator: null }
 }
 
 /** Build the raw text sources passed to tinyasr_file_set_context. */
@@ -411,42 +422,308 @@ function sanitizeTime(value, fallback) {
   return Number.isFinite(number) && number > 0 ? number : fallback
 }
 
+function sanitizeTermEntry(raw, now, keyHint) {
+  if (!raw || typeof raw !== 'object') return null
+  const term = normalizeTerm(typeof raw.term === 'string' ? raw.term : keyHint)
+  if (!term || isStopword(term) || !contextChunks(term).length) return null
+  const kind = ['technical', 'cjk', 'word'].includes(raw.kind) ? raw.kind : classifyTerm(term)
+  const count = sanitizeCount(raw.count)
+  const firstSeen = sanitizeTime(raw.firstSeen, sanitizeTime(raw.lastSeen, now))
+  const lastSeen = sanitizeTime(raw.lastSeen, firstSeen)
+  const entry = { term, kind, count, firstSeen, lastSeen }
+  if (raw.confirmed === true) entry.confirmed = true
+  return entry
+}
+
+function sanitizeCorrection(raw, now, keyHint) {
+  if (!raw || typeof raw !== 'object') return null
+  const wrong = normalizeTerm(typeof raw.wrong === 'string' ? raw.wrong : keyHint)
+  if (!wrong || isStopword(wrong) || !contextChunks(wrong).length) return null
+  const rawRight = typeof raw.right === 'string' ? raw.right.trim() : ''
+  let right = null
+  if (rawRight) {
+    const normalized = normalizeTerm(rawRight)
+    if (!normalized || isStopword(normalized) || !contextChunks(normalized).length) return null
+    if (normalized.toLowerCase() === wrong.toLowerCase()) return null
+    right = normalized
+  }
+  return { wrong, right, at: sanitizeTime(raw.at, now) }
+}
+
+function sanitizeCuratorOperations(raw) {
+  if (!Array.isArray(raw)) return []
+  const out = []
+  for (const item of raw.slice(0, 32)) {
+    if (!item || typeof item !== 'object') continue
+    if (item.op === 'add' || item.op === 'remove') {
+      const term = normalizeTerm(item.term)
+      if (term) out.push({ op: item.op, term })
+    } else if (item.op === 'replace') {
+      const from = normalizeTerm(item.from)
+      const to = normalizeTerm(item.to)
+      if (from && to) out.push({ op: 'replace', from, to })
+    }
+  }
+  return out
+}
+
+function sanitizeBeforeTerms(raw, now) {
+  if (raw === undefined) return {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === null) { out[key.toLowerCase()] = null; continue }
+    const entry = sanitizeTermEntry(value, now, key)
+    if (!entry) return null
+    out[entry.term.toLowerCase()] = entry
+  }
+  return out
+}
+
+function sanitizeBeforeCorrections(raw, now) {
+  if (raw === undefined) return {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const out = {}
+  for (const [key, value] of Object.entries(raw)) {
+    if (value === null) { out[key.toLowerCase()] = null; continue }
+    const correction = sanitizeCorrection(value, now, key)
+    if (!correction) return null
+    out[correction.wrong.toLowerCase()] = correction
+  }
+  return out
+}
+
+function sanitizeLastCurator(raw, now) {
+  if (!raw || typeof raw !== 'object') return null
+  const operations = sanitizeCuratorOperations(raw.operations)
+  if (!operations.length) return null
+  const beforeRaw = raw.before && typeof raw.before === 'object' ? raw.before : {}
+  const terms = sanitizeBeforeTerms(beforeRaw.terms, now)
+  const corrections = sanitizeBeforeCorrections(beforeRaw.corrections, now)
+  if (!terms || !corrections) return null
+  return {
+    at: sanitizeTime(raw.at, now),
+    model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim().slice(0, 200) : null,
+    operations,
+    before: { terms, corrections },
+  }
+}
+
+function curatedTermSummary(lastCurator) {
+  if (!lastCurator) return null
+  let added = 0
+  let replaced = 0
+  let removed = 0
+  for (const operation of lastCurator.operations) {
+    if (operation.op === 'add') added++
+    else if (operation.op === 'replace') replaced++
+    else if (operation.op === 'remove') removed++
+  }
+  return { at: lastCurator.at, model: lastCurator.model, added, replaced, removed }
+}
+
 export function sanitizeLexicon(value, now = Date.now()) {
   const lexicon = emptyLexicon()
   if (!value || typeof value !== 'object') return lexicon
+  if (value.corrections && typeof value.corrections === 'object' && !Array.isArray(value.corrections)) {
+    for (const [key, raw] of Object.entries(value.corrections)) {
+      const correction = sanitizeCorrection(raw, now, key)
+      if (correction) lexicon.corrections[correction.wrong.toLowerCase()] = correction
+    }
+  }
   const rawTerms = value.terms && typeof value.terms === 'object'
     ? (Array.isArray(value.terms) ? value.terms : Object.values(value.terms))
     : []
   for (const raw of rawTerms) {
-    if (!raw || typeof raw !== 'object') continue
-    const term = normalizeTerm(raw.term)
-    if (!term || isStopword(term) || !contextChunks(term).length) continue
-    const kind = ['technical', 'cjk', 'word'].includes(raw.kind) ? raw.kind : classifyTerm(term)
-    const key = term.toLowerCase()
-    const count = sanitizeCount(raw.count)
-    const firstSeen = sanitizeTime(raw.firstSeen, sanitizeTime(raw.lastSeen, now))
-    const lastSeen = sanitizeTime(raw.lastSeen, firstSeen)
+    const entry = sanitizeTermEntry(raw, now, raw?.term)
+    if (!entry) continue
+    const key = entry.term.toLowerCase()
     const previous = lexicon.terms[key]
     if (previous) {
-      previous.count = Math.min(MAX_COUNT, previous.count + count)
-      previous.firstSeen = Math.min(previous.firstSeen, firstSeen)
-      previous.lastSeen = Math.max(previous.lastSeen, lastSeen)
-      if (kindStrength(kind) > kindStrength(previous.kind)) previous.kind = kind
-      if (betterDisplay(previous.term, term)) previous.term = term
+      previous.count = Math.min(MAX_COUNT, previous.count + entry.count)
+      previous.firstSeen = Math.min(previous.firstSeen, entry.firstSeen)
+      previous.lastSeen = Math.max(previous.lastSeen, entry.lastSeen)
+      if (kindStrength(entry.kind) > kindStrength(previous.kind)) previous.kind = entry.kind
+      if (betterDisplay(previous.term, entry.term)) previous.term = entry.term
+      if (entry.confirmed === true) previous.confirmed = true
     } else {
-      lexicon.terms[key] = { term, kind, count, firstSeen, lastSeen }
+      lexicon.terms[key] = entry
     }
   }
+  for (const key of Object.keys(lexicon.corrections)) delete lexicon.terms[key]
   lexicon.updatedAt = sanitizeTime(value.updatedAt, now)
+  lexicon.lastCurator = sanitizeLastCurator(value.lastCurator, now)
   pruneLexicon(lexicon, now)
   return lexicon
+}
+
+function cloneLastCurator(lastCurator) {
+  if (!lastCurator) return null
+  return {
+    at: lastCurator.at,
+    model: lastCurator.model,
+    operations: lastCurator.operations.map((operation) => ({ ...operation })),
+    before: {
+      terms: Object.fromEntries(Object.entries(lastCurator.before.terms).map(([key, entry]) => [key, entry ? { ...entry } : null])),
+      corrections: Object.fromEntries(Object.entries(lastCurator.before.corrections).map(([key, correction]) => [key, correction ? { ...correction } : null])),
+    },
+  }
 }
 
 function cloneLexicon(lexicon) {
   const copy = emptyLexicon()
   copy.updatedAt = lexicon.updatedAt
   for (const [key, entry] of Object.entries(lexicon.terms)) copy.terms[key] = { ...entry }
+  for (const [key, correction] of Object.entries(lexicon.corrections || {})) copy.corrections[key] = { ...correction }
+  copy.lastCurator = cloneLastCurator(lexicon.lastCurator)
   return copy
+}
+
+
+function confidenceAccepted(value) {
+  const number = Number(value)
+  return Number.isFinite(number) && number >= PERSONAL_CURATOR_MIN_CONFIDENCE
+}
+
+function findTermInText(text, term) {
+  const lower = text.toLowerCase()
+  const index = lower.indexOf(term.toLowerCase())
+  if (index < 0) return null
+  return text.slice(index, index + term.length)
+}
+
+/** Apply model-proposed vocabulary maintenance with deterministic local validation. */
+export function applyCuratorProposal(lexicon, proposal, context = {}) {
+  if (!lexicon || !proposal || typeof proposal !== 'object') return null
+  if (!lexicon.terms || typeof lexicon.terms !== 'object') lexicon.terms = {}
+  if (!lexicon.corrections || typeof lexicon.corrections !== 'object') lexicon.corrections = {}
+  const now = Number.isFinite(context.now) ? context.now : Date.now()
+  const userText = typeof context.userText === 'string' ? context.userText : ''
+  const assistantText = typeof context.assistantText === 'string' ? context.assistantText : ''
+  const terms = lexicon.terms
+  const corrections = lexicon.corrections
+  const touched = new Set()
+  const replacements = []
+  const removals = []
+  const additions = []
+
+  for (const item of Array.isArray(proposal.replace) ? proposal.replace : []) {
+    if (replacements.length >= PERSONAL_CURATOR_MAX_REPLACES) break
+    if (!item || typeof item !== 'object' || !confidenceAccepted(item.confidence)) continue
+    const rawFrom = normalizeTerm(item.from)
+    const rawTo = normalizeTerm(item.to)
+    if (!rawFrom || !rawTo) continue
+    const fromKey = rawFrom.toLowerCase()
+    const toKey = rawTo.toLowerCase()
+    if (fromKey === toKey || !terms[fromKey] || corrections[fromKey] || corrections[toKey]) continue
+    if (isStopword(rawTo) || !contextChunks(rawTo).length) continue
+    const toDisplay = findTermInText(assistantText, rawTo)
+    if (!toDisplay) continue
+    if (touched.has(fromKey) || touched.has(toKey)) continue
+    touched.add(fromKey)
+    touched.add(toKey)
+    replacements.push({ fromKey, fromDisplay: terms[fromKey].term, toKey, toDisplay })
+  }
+
+  for (const item of Array.isArray(proposal.remove) ? proposal.remove : []) {
+    if (removals.length >= PERSONAL_CURATOR_MAX_REMOVES) break
+    if (!item || typeof item !== 'object' || !confidenceAccepted(item.confidence)) continue
+    const term = normalizeTerm(item.term)
+    if (!term) continue
+    const key = term.toLowerCase()
+    const entry = terms[key]
+    if (!entry || corrections[key]) continue
+    // Only weak, unconfirmed candidates are deleted outright. Valid high-confidence
+    // terms must be replaced explicitly with a corrected term from the assistant reply.
+    if (entry.confirmed === true || entry.count > 2) continue
+    if (touched.has(key)) continue
+    touched.add(key)
+    removals.push({ key, display: entry.term })
+  }
+
+  for (const item of Array.isArray(proposal.add) ? proposal.add : []) {
+    if (additions.length >= PERSONAL_CURATOR_MAX_ADDS) break
+    if (!item || typeof item !== 'object' || !confidenceAccepted(item.confidence)) continue
+    const term = normalizeTerm(item.term)
+    if (!term || isStopword(term) || !contextChunks(term).length) continue
+    const key = term.toLowerCase()
+    if (corrections[key]) continue
+    const existing = terms[key]
+    if (existing && existing.confirmed === true) continue
+    const display = findTermInText(userText, term)
+    if (!display) continue
+    if (touched.has(key)) continue
+    touched.add(key)
+    additions.push({ key, display: existing && betterDisplay(existing.term, display) ? existing.term : display })
+  }
+
+  if (!replacements.length && !removals.length && !additions.length) return null
+  const before = { terms: {}, corrections: {} }
+  for (const key of touched) {
+    before.terms[key] = Object.hasOwn(terms, key) ? { ...terms[key] } : null
+    before.corrections[key] = Object.hasOwn(corrections, key) ? { ...corrections[key] } : null
+  }
+  const operations = []
+  for (const operation of replacements) {
+    delete terms[operation.fromKey]
+    corrections[operation.fromKey] = { wrong: operation.fromDisplay, right: operation.toDisplay, at: now }
+    const existing = terms[operation.toKey]
+    if (existing) {
+      if (betterDisplay(existing.term, operation.toDisplay)) existing.term = operation.toDisplay
+      existing.confirmed = true
+      existing.lastSeen = Math.max(existing.lastSeen, now)
+    } else {
+      terms[operation.toKey] = {
+        term: operation.toDisplay, kind: classifyTerm(operation.toDisplay), count: 1,
+        firstSeen: now, lastSeen: now, confirmed: true,
+      }
+    }
+    operations.push({ op: 'replace', from: operation.fromDisplay, to: operation.toDisplay })
+  }
+  for (const operation of removals) {
+    delete terms[operation.key]
+    corrections[operation.key] = { wrong: operation.display, right: null, at: now }
+    operations.push({ op: 'remove', term: operation.display })
+  }
+  for (const operation of additions) {
+    const existing = terms[operation.key]
+    if (existing) {
+      if (betterDisplay(existing.term, operation.display)) existing.term = operation.display
+      existing.confirmed = true
+      existing.lastSeen = Math.max(existing.lastSeen, now)
+    } else {
+      terms[operation.key] = {
+        term: operation.display, kind: classifyTerm(operation.display), count: 1,
+        firstSeen: now, lastSeen: now, confirmed: true,
+      }
+    }
+    operations.push({ op: 'add', term: operation.display })
+  }
+  lexicon.lastCurator = { at: now, model: typeof context.model === 'string' ? context.model : null, operations, before }
+  lexicon.updatedAt = now
+  pruneLexicon(lexicon, now)
+  return { at: now, model: lexicon.lastCurator.model, operations }
+}
+
+/** Restore exactly the entries touched by the latest curator change. */
+export function undoLastCurator(lexicon, now = Date.now()) {
+  const last = lexicon?.lastCurator
+  if (!last || !last.before) return false
+  if (!lexicon.terms || typeof lexicon.terms !== 'object') lexicon.terms = {}
+  if (!lexicon.corrections || typeof lexicon.corrections !== 'object') lexicon.corrections = {}
+  for (const [key, entry] of Object.entries(last.before.terms || {})) {
+    if (entry === null) delete lexicon.terms[key]
+    else lexicon.terms[key] = { ...entry }
+  }
+  for (const [key, correction] of Object.entries(last.before.corrections || {})) {
+    if (correction === null) delete lexicon.corrections[key]
+    else lexicon.corrections[key] = { ...correction }
+  }
+  for (const key of Object.keys(lexicon.corrections)) delete lexicon.terms[key]
+  lexicon.lastCurator = null
+  lexicon.updatedAt = Number.isFinite(now) ? now : Date.now()
+  pruneLexicon(lexicon, lexicon.updatedAt)
+  return true
 }
 
 export function defaultPersonalLexiconFile(env = process.env, home = homedir()) {
@@ -522,6 +799,21 @@ export function createPersonalLexicon(options = {}) {
     if (changed > 0) scheduleSave()
     return changed
   }
+  function applyCurator(proposal, context = {}) {
+    const summary = applyCuratorProposal(data, proposal, { now: now(), ...context })
+    if (summary) scheduleSave()
+    return summary
+  }
+  function undoCurator() {
+    const changed = undoLastCurator(data, now())
+    if (changed) scheduleSave()
+    return changed
+  }
+  function referencesText(text) {
+    if (typeof text !== 'string' || !text) return false
+    const lower = text.toLowerCase()
+    return Object.values(data.terms).some((entry) => lower.includes(entry.term.toLowerCase()))
+  }
   function flush() {
     cancelTimer()
     return saveNow()
@@ -539,11 +831,18 @@ export function createPersonalLexicon(options = {}) {
   }
   function dispose() { flush() }
   function snapshot() {
-    return { count: Object.keys(data.terms).length, activeCount: activeTermCount(data, now()) }
+    return {
+      count: Object.keys(data.terms).length,
+      activeCount: activeTermCount(data, now()),
+      lastCurator: curatedTermSummary(data.lastCurator),
+    }
   }
   return {
     file,
     learn,
+    applyCurator,
+    undoCurator,
+    referencesText,
     clear,
     flush,
     dispose,

@@ -1,3 +1,7 @@
 - insert:
     - id: speech-to-text-tinyasr
       name: dsh-tinyasr-voice
+    - id: auxiliary-model-tinyasr-vocabulary
+      name: '@deepseek-ai/dsh-auxiliary-model/slot'
+      config:
+        model: auxiliary
