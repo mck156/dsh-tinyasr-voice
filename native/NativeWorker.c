@@ -22,6 +22,7 @@ typedef void (__cdecl *file_push_fn)(void *, const float *, size_t);
 typedef void (__cdecl *file_finish_fn)(void *);
 typedef const char *(__cdecl *file_next_fn)(void *);
 typedef void (__cdecl *file_free_fn)(void *);
+typedef void (__cdecl *file_set_context_fn)(void *, const char *, const char *, const char *, float);
 
 typedef struct Buffer {
     char *data;
@@ -70,6 +71,15 @@ static wchar_t *wide_environment(const wchar_t *name) {
         return NULL;
     }
     return value;
+}
+
+static char *environment_utf8(const wchar_t *name) {
+    wchar_t *wide = wide_environment(name);
+    char *text;
+    if (!wide) return NULL;
+    text = wide_to_utf8(wide);
+    free(wide);
+    return text;
 }
 
 static void buffer_init(Buffer *b) {
@@ -434,11 +444,16 @@ int wmain(int argc, wchar_t **argv) {
     file_finish_fn file_finish;
     file_next_fn file_next;
     file_free_fn file_free;
+    file_set_context_fn file_set_context;
     const char *language;
     const char *model;
     const char *vad;
     const char *paragraph;
     char *error;
+    char *context_title;
+    char *context_description;
+    int has_context;
+    char *debug_value;
     void *handle = NULL;
     void *file = NULL;
     unsigned int threads;
@@ -499,8 +514,9 @@ int wmain(int argc, wchar_t **argv) {
     file_finish = (file_finish_fn)GetProcAddress(module, "tinyasr_file_finish");
     file_next = (file_next_fn)GetProcAddress(module, "tinyasr_file_next");
     file_free = (file_free_fn)GetProcAddress(module, "tinyasr_file_free");
+    file_set_context = (file_set_context_fn)GetProcAddress(module, "tinyasr_file_set_context");
     if (!get_version || !load_file || !set_para_file || !set_threads || !asr_free ||
-        !file_new || !file_push || !file_finish || !file_next || !file_free) {
+        !file_new || !file_push || !file_finish || !file_next || !file_free || !file_set_context) {
         fail("tinyasr.dll does not export the expected C API");
     }
     if (get_version() != API_VERSION) {
@@ -508,6 +524,15 @@ int wmain(int argc, wchar_t **argv) {
         sprintf(message, "unexpected tinyasr C API version %lu", (unsigned long)get_version());
         fail(message);
     }
+
+    context_title = environment_utf8(L"TINYASR_CONTEXT_TITLE");
+    context_description = environment_utf8(L"TINYASR_CONTEXT_DESCRIPTION");
+    has_context = (context_title && context_title[0]) || (context_description && context_description[0]);
+    debug_value = environment_utf8(L"TINYASR_DEBUG");
+    if (debug_value && debug_value[0] && strcmp(debug_value, "0") != 0) {
+        fprintf(stderr, "tinyasr-native: context=%s beam=%d\n", has_context ? "on" : "off", has_context ? 4 : 1);
+    }
+    free(debug_value);
 
     error = (char *)xmalloc(ERROR_SIZE);
     memset(error, 0, ERROR_SIZE);
@@ -526,11 +551,17 @@ int wmain(int argc, wchar_t **argv) {
     }
     set_threads(handle, threads);
     memset(error, 0, ERROR_SIZE);
-    file = file_new(handle, language, 1, error, ERROR_SIZE);
+    file = file_new(handle, language, has_context ? 4 : 1, error, ERROR_SIZE);
     if (!file) {
         fprintf(stderr, "tinyasr-native: could not start recognition: %s\n", read_error_text(error));
         asr_free(handle);
         return 1;
+    }
+    if (has_context) {
+        file_set_context(file,
+                         context_title && context_title[0] ? context_title : NULL,
+                         context_description && context_description[0] ? context_description : NULL,
+                         NULL, 0.0f);
     }
 
     wav = read_all_stdin(&wav_length);

@@ -23,6 +23,7 @@ typedef void (__cdecl *file_push_fn)(void *, const float *, size_t);
 typedef void (__cdecl *file_finish_fn)(void *);
 typedef const char *(__cdecl *file_next_fn)(void *);
 typedef void (__cdecl *file_free_fn)(void *);
+typedef void (__cdecl *file_set_context_fn)(void *, const char *, const char *, const char *, float);
 
 typedef struct Buffer {
     char *data;
@@ -71,6 +72,15 @@ static wchar_t *wide_environment(const wchar_t *name) {
         return NULL;
     }
     return value;
+}
+
+static char *environment_utf8(const wchar_t *name) {
+    wchar_t *wide = wide_environment(name);
+    char *text;
+    if (!wide) return NULL;
+    text = wide_to_utf8(wide);
+    free(wide);
+    return text;
 }
 
 static void buffer_init(Buffer *b) {
@@ -475,6 +485,9 @@ static int g_model_count = 0;
 static unsigned long g_use_clock = 0;
 /* Optional diagnostics: TINYASR_DEBUG=1 logs per-window language decisions to stderr. */
 static int g_debug = 0;
+static char *g_context_title = NULL;
+static char *g_context_description = NULL;
+static int g_has_context = 0;
 
 static version_fn g_version;
 static load_file_fn g_load_file;
@@ -486,6 +499,7 @@ static file_push_fn g_file_push;
 static file_finish_fn g_file_finish;
 static file_next_fn g_file_next;
 static file_free_fn g_file_free;
+static file_set_context_fn g_file_set_context;
 
 static tinylid_load_fn g_tinylid_load;
 static tinylid_free_fn g_tinylid_free;
@@ -825,10 +839,16 @@ static char *transcribe_span(const float *samples, size_t sample_count, const ch
     size_t start;
     buffer_init(&out);
     memset(error, 0, sizeof(error));
-    file = g_file_new(handle, language, 1, error, sizeof(error));
+    file = g_file_new(handle, language, g_has_context ? 4 : 1, error, sizeof(error));
     if (!file) {
         fprintf(stderr, "tinyasr-native: could not start recognition: %s\n", read_error_text(error));
         exit(1);
+    }
+    if (g_has_context) {
+        g_file_set_context(file,
+                           g_context_title && g_context_title[0] ? g_context_title : NULL,
+                           g_context_description && g_context_description[0] ? g_context_description : NULL,
+                           NULL, 0.0f);
     }
     for (start = 0; start < sample_count; start += CHUNK_SAMPLES) {
         size_t count = sample_count - start;
@@ -1102,14 +1122,15 @@ static void load_api(HMODULE module) {
     g_file_finish = (file_finish_fn)GetProcAddress(module, "tinyasr_file_finish");
     g_file_next = (file_next_fn)GetProcAddress(module, "tinyasr_file_next");
     g_file_free = (file_free_fn)GetProcAddress(module, "tinyasr_file_free");
+    g_file_set_context = (file_set_context_fn)GetProcAddress(module, "tinyasr_file_set_context");
     g_tinylid_load = (tinylid_load_fn)GetProcAddress(module, "tinylid_load");
     g_tinylid_free = (tinylid_free_fn)GetProcAddress(module, "tinylid_free");
     g_tinylid_set_vad = (tinylid_set_vad_fn)GetProcAddress(module, "tinylid_set_vad");
     g_tinylid_set_threads = (tinylid_set_threads_fn)GetProcAddress(module, "tinylid_set_threads");
     g_tinylid_detect = (tinylid_detect_fn)GetProcAddress(module, "tinylid_detect");
     if (!g_version || !g_load_file || !g_set_para_file || !g_set_threads || !g_asr_free || !g_file_new ||
-        !g_file_push || !g_file_finish || !g_file_next || !g_file_free || !g_tinylid_load || !g_tinylid_free ||
-        !g_tinylid_set_vad || !g_tinylid_set_threads || !g_tinylid_detect) {
+        !g_file_push || !g_file_finish || !g_file_next || !g_file_free || !g_file_set_context || !g_tinylid_load ||
+        !g_tinylid_free || !g_tinylid_set_vad || !g_tinylid_set_threads || !g_tinylid_detect) {
         fail("tinyasr.dll does not export the expected C API");
     }
     if (g_version() != API_VERSION) {
@@ -1181,6 +1202,13 @@ int wmain(int argc, wchar_t **argv) {
     }
     load_api(module);
 
+    g_context_title = environment_utf8(L"TINYASR_CONTEXT_TITLE");
+    g_context_description = environment_utf8(L"TINYASR_CONTEXT_DESCRIPTION");
+    g_has_context = (g_context_title && g_context_title[0]) || (g_context_description && g_context_description[0]);
+    if (g_debug) {
+        fprintf(stderr, "tinyasr-native: context=%s beam=%d\n", g_has_context ? "on" : "off", g_has_context ? 4 : 1);
+    }
+
     read_wave_stdin(&samples, &sample_count);
     transcribe_auto(samples, sample_count, &text, &language);
     format_seconds((double)sample_count / (double)SAMPLE_RATE, seconds);
@@ -1209,6 +1237,8 @@ int wmain(int argc, wchar_t **argv) {
     free((void *)g_vad_path);
     free((void *)g_tinylid_path);
     if (g_paragraph_path) free((void *)g_paragraph_path);
+    free(g_context_title);
+    free(g_context_description);
     FreeLibrary(module);
     return 0;
 }

@@ -7,6 +7,7 @@ window.__ModuleLoader__.load({
     const PROVIDER_ID = 'tinyasr-local'
     const VOICE_BUNDLE = '@deepseek-ai/dsh-experimental-voice-input-bundle'
     const BUNDLE_ID = 'dsh-tinyasr-voice'
+    const PERSONAL_CLEAR_SOURCE = 'personal-clear'
     /** Host Loader row id, which is also this plugin's settings namespace. */
     const CONFIG_ID = 'speech-to-text-tinyasr'
     const SHARED_WITH = {
@@ -83,6 +84,25 @@ window.__ModuleLoader__.load({
       autoCacheReadOnly: '当前配置是只读的，不能在这里修改。',
       autoCacheSaveFailed: '保存失败，缓存数没有改变。',
       autoCacheOption: '{count} 个',
+      personalTitle: '个人词库（自动学习）',
+      personalHint: '只从启用后你直接发送的真人消息中自动提取词条，不回扫历史消息；不保存原始消息或录音，也不会上传。词库只存在于本机，不会修改或训练识别模型。',
+      personalUseHint: '下次语音识别会自动把词库作为 TinyASR 的上下文参考。关闭后不再学习，也不会用于识别；有可用词条时会使用更精细的解码，识别会略慢。',
+      personalToggle: '自动学习',
+      personalOn: '已开启',
+      personalOff: '已关闭',
+      personalLoading: '正在读取词库设置…',
+      personalUnavailable: '现在无法读取或保存词库设置（插件配置服务不可用）。',
+      personalReadOnly: '当前配置是只读的，不能在这里修改。',
+      personalSaving: '正在保存…',
+      personalSaveFailed: '保存失败，设置没有改变。',
+      personalCount: '已积累 {count} 个词条，其中 {active} 个会用于下次识别。',
+      personalEmpty: '词库还是空的。正常发送消息后会自动积累。',
+      personalClear: '清空词库',
+      personalClearConfirm: '确认清空？这不会关闭自动学习。',
+      personalClearYes: '清空',
+      personalClearNo: '取消',
+      personalClearing: '正在清空…',
+      personalClearFailed: '清空失败，词库没有改变。',
     }
     const en = {
       title: 'Speech recognition models',
@@ -127,6 +147,25 @@ window.__ModuleLoader__.load({
       autoCacheReadOnly: 'This configuration is read-only; it cannot be changed here.',
       autoCacheSaveFailed: 'Could not save; the cache size was not changed.',
       autoCacheOption: '{count}',
+      personalTitle: 'Personal vocabulary (automatic learning)',
+      personalHint: 'Learns terms only from your own directly sent messages after this setting is on. It does not scan old messages, store original messages or audio, or upload anything. The vocabulary stays on this computer and never modifies or retrains the recognition models.',
+      personalUseHint: 'The vocabulary is used as TinyASR context the next time you dictate. When off, it is neither learned nor used. When terms are available, recognition uses a finer search and is slightly slower.',
+      personalToggle: 'Automatic learning',
+      personalOn: 'On',
+      personalOff: 'Off',
+      personalLoading: 'Reading the vocabulary setting…',
+      personalUnavailable: 'The vocabulary setting is not available right now (plugin configuration service unavailable).',
+      personalReadOnly: 'This configuration is read-only; it cannot be changed here.',
+      personalSaving: 'Saving…',
+      personalSaveFailed: 'Could not save; the setting was not changed.',
+      personalCount: 'Terms learned: {count}; used for the next recognition: {active}.',
+      personalEmpty: 'The vocabulary is empty. Send normal messages and it will fill automatically.',
+      personalClear: 'Clear vocabulary',
+      personalClearConfirm: 'Clear it? This does not turn off automatic learning.',
+      personalClearYes: 'Clear',
+      personalClearNo: 'Cancel',
+      personalClearing: 'Clearing…',
+      personalClearFailed: 'Could not clear; the vocabulary was not changed.',
     }
 
     function format(template, values) {
@@ -247,6 +286,137 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /** Automatic personal vocabulary: toggle, local count, and a clear action. */
+    function PersonalLearningSetting(props) {
+      const t = props.t || ((key) => key)
+      const learning = props.personalLearning || null
+      const form = learning && learning.form ? learning.form : null
+      const readSnapshot = () => {
+        if (!form || typeof form.getSnapshot !== 'function') return null
+        try { return form.getSnapshot() } catch { return null }
+      }
+      const [snapshot, setSnapshot] = React.useState(readSnapshot)
+      const [pending, setPending] = React.useState(false)
+      const [failed, setFailed] = React.useState(false)
+      const [confirming, setConfirming] = React.useState(false)
+      const [clearing, setClearing] = React.useState(false)
+      const [clearFailed, setClearFailed] = React.useState(false)
+
+      React.useEffect(() => {
+        if (!form) return undefined
+        const update = () => {
+          try { setSnapshot(form.getSnapshot()) } catch {}
+        }
+        update()
+        if (typeof form.subscribe !== 'function') return undefined
+        return form.subscribe(update)
+      }, [form])
+
+      const value = snapshot && snapshot.status === 'ready' && snapshot.value ? snapshot.value.personalLearning : undefined
+      const enabled = value !== false
+      const writable = !!(snapshot && snapshot.status === 'ready' && snapshot.writable)
+      const status = snapshot ? snapshot.status : 'loading'
+      const saving = pending
+      const choose = (next) => {
+        if (!learning || typeof learning.save !== 'function' || !writable || saving || next === enabled) return
+        setPending(true)
+        setFailed(false)
+        void Promise.resolve(learning.save(next)).then((saved) => {
+          setPending(false)
+          setFailed(!saved)
+        }, () => {
+          setPending(false)
+          setFailed(true)
+        })
+      }
+      const clear = () => {
+        if (!learning || typeof learning.clear !== 'function' || clearing) return
+        setClearing(true)
+        setClearFailed(false)
+        void Promise.resolve(learning.clear()).then(() => {
+          setClearing(false)
+          setConfirming(false)
+        }, () => {
+          setClearing(false)
+          setClearFailed(true)
+        })
+      }
+
+      const vocab = props.personalLexicon || null
+      const countValue = vocab && vocab.count !== undefined && vocab.count !== null ? Number(vocab.count) : NaN
+      const activeValue = vocab && vocab.activeCount !== undefined && vocab.activeCount !== null ? Number(vocab.activeCount) : NaN
+      const count = Number.isFinite(countValue) ? countValue : undefined
+      const active = Number.isFinite(activeValue) ? activeValue : 0
+      const titleStyle = { margin: '0 0 4px', fontSize: '13px', fontWeight: 600 }
+      const textStyle = { margin: '4px 0', fontSize: '12px', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' }
+      const warningStyle = { ...textStyle, color: 'var(--dsw-alias-state-error-primary)' }
+      const toggleStyle = (on, disabled) => ({
+        display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px', padding: '4px 12px',
+        borderRadius: '999px', border: '1px solid ' + (on ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l2)'),
+        background: on ? 'var(--dsw-alias-bg-layer-2)' : 'var(--dsw-alias-bg-base)',
+        color: on ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
+        fontWeight: on ? 600 : 400, cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.55 : 1,
+      })
+      const smallButtonStyle = (disabled, danger) => ({
+        fontSize: '12px', padding: '4px 12px', borderRadius: '6px',
+        border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-bg-base)',
+        color: danger ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-primary)',
+        cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.45 : 1, whiteSpace: 'nowrap',
+      })
+
+      return h('div', {
+        style: { marginTop: '12px', padding: '10px 12px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '8px', background: 'var(--dsw-alias-bg-base)' },
+        'aria-label': t('personalTitle'),
+      },
+        h('h4', { style: titleStyle }, t('personalTitle')),
+        h('p', { style: textStyle }, t('personalHint')),
+        h('p', { style: textStyle }, t('personalUseHint')),
+        form && status === 'loading' && h('p', { style: textStyle, 'aria-live': 'polite' }, t('personalLoading')),
+        (!form || status === 'unavailable') && h('p', { style: warningStyle }, t('personalUnavailable')),
+        form && status === 'ready' && h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
+          h('span', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } }, t('personalToggle')),
+          h('button', {
+            type: 'button',
+            role: 'switch',
+            'aria-checked': enabled,
+            'aria-label': t('personalToggle'),
+            style: toggleStyle(enabled, !writable || saving),
+            disabled: !writable || saving,
+            onClick: () => { choose(!enabled) },
+          }, enabled ? t('personalOn') : t('personalOff')),
+          saving && h('span', { style: { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)' }, 'aria-live': 'polite' }, t('personalSaving')),
+        ),
+        count !== undefined && count > 0 && h('p', { style: textStyle, 'aria-live': 'polite' }, format(t('personalCount'), { count, active })),
+        count !== undefined && count === 0 && h('p', { style: textStyle, 'aria-live': 'polite' }, t('personalEmpty')),
+        snapshot && status === 'ready' && !snapshot.writable && h('p', { style: textStyle }, t('personalReadOnly')),
+        count !== undefined && count > 0 && !confirming && h('button', {
+          type: 'button',
+          style: smallButtonStyle(clearing, true),
+          disabled: clearing,
+          onClick: () => { setConfirming(true); setClearFailed(false) },
+        }, clearing ? t('personalClearing') : t('personalClear')),
+        count !== undefined && count > 0 && confirming && h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '4px' } },
+          h('span', { role: 'status', style: { flex: '1 1 200px', fontSize: '12px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' } }, t('personalClearConfirm')),
+          h('button', {
+            type: 'button',
+            style: smallButtonStyle(clearing, true),
+            disabled: clearing,
+            'aria-label': t('personalClearYes'),
+            onClick: () => { clear() },
+          }, clearing ? t('personalClearing') : t('personalClearYes')),
+          h('button', {
+            type: 'button',
+            style: smallButtonStyle(clearing, false),
+            disabled: clearing,
+            'aria-label': t('personalClearNo'),
+            onClick: () => { setConfirming(false) },
+          }, t('personalClearNo')),
+        ),
+        failed && h('p', { style: warningStyle, role: 'alert' }, t('personalSaveFailed')),
+        clearFailed && h('p', { style: warningStyle, role: 'alert' }, t('personalClearFailed')),
+      )
+    }
+
     function ModelManager(props) {
       const t = props.t || ((key) => key)
       const { catalog, error, refresh } = useCatalog(props.loadCatalog, props.subscribeCatalog)
@@ -289,6 +459,11 @@ window.__ModuleLoader__.load({
       }
       const startDownload = (code) => { setConfirming(''); return run(() => props.prepare(code)) }
       const startRemove = (code) => { setConfirming(''); setRemovingCode(code); return run(() => props.remove(code)) }
+      const clearPersonalAndRefresh = async () => {
+        if (typeof props.clearPersonal !== 'function') return
+        await props.clearPersonal()
+        await refresh()
+      }
 
       const sectionStyle = { marginTop: '16px', padding: '12px 14px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '10px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)' }
       const titleStyle = { margin: '0 0 6px', fontSize: '14px', fontWeight: 600 }
@@ -345,6 +520,7 @@ window.__ModuleLoader__.load({
         h('p', { style: textStyle }, t('hint')),
         h('p', { style: textStyle }, format(t('sharedHint'), { g1: sharedGroups[0], g2: sharedGroups[1] })),
         h(AutoCacheSetting, { key: 'auto-cache', t, autoCache: props.autoCache }),
+        h(PersonalLearningSetting, { key: 'personal-learning', t, personalLearning: props.personalLearning, clearPersonal: clearPersonalAndRefresh, personalLexicon: provider ? provider.personalLexicon : null }),
         error && h('p', { style: errorStyle, role: 'alert' }, format(t('loadFailed'), { message: error })),
         providerError && h('p', { style: errorStyle, role: 'alert' }, providerError),
         provider && h('p', { style: textStyle }, format(t('summary'), { downloaded: downloaded.size, total: languages.length })),
@@ -411,6 +587,11 @@ window.__ModuleLoader__.load({
           setBusy(false)
         }
       }
+      const clearPersonalAndRefresh = async () => {
+        if (typeof props.clearPersonal !== 'function') return
+        await props.clearPersonal()
+        await refresh()
+      }
       const sectionStyle = { marginTop: '16px', padding: '12px 14px', border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '10px', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-layer-1)' }
       const textStyle = { margin: '4px 0', fontSize: '12px', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' }
       const warningStyle = { ...textStyle, color: 'var(--dsw-alias-state-error-primary)' }
@@ -432,6 +613,7 @@ window.__ModuleLoader__.load({
         provider === undefined && catalog && h('p', { style: warningStyle, role: 'alert' }, t('noProvider')),
         provider && h('p', { style: textStyle }, format(t('voiceSummary'), { downloaded: downloaded.size, total: languages.length })),
         h(AutoCacheSetting, { key: 'auto-cache', t, autoCache: props.autoCache }),
+        h(PersonalLearningSetting, { key: 'personal-learning', t, personalLearning: props.personalLearning, clearPersonal: clearPersonalAndRefresh, personalLexicon: provider ? provider.personalLexicon : null }),
         provider && h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' } },
           languages.map(([code, label]) => h('span', { key: code, style: badgeStyle(downloaded.has(code)) }, label + ' · ' + (downloaded.has(code) ? t('downloaded') : t('notDownloaded')))),
         ),
@@ -470,6 +652,13 @@ window.__ModuleLoader__.load({
               try { return await autoCacheForm.set('nativeAutoModels', count) } catch { return false }
             },
           },
+          personalLearning: {
+            form: autoCacheForm,
+            save: async (enabled) => {
+              if (!autoCacheForm) return false
+              try { return await autoCacheForm.set('personalLearning', enabled) } catch { return false }
+            },
+          },
           loadCatalog: async () => {
             const result = await ctx.remote.speech.catalog()
             if (!result.ok) throw result.error
@@ -481,6 +670,10 @@ window.__ModuleLoader__.load({
           },
           prepare: async (code) => {
             const result = await ctx.remote.speech.prepare(PROVIDER_ID, { downloadSource: 'lang:' + code })
+            if (!result.ok) throw result.error
+          },
+          clearPersonal: async () => {
+            const result = await ctx.remote.speech.prepare(PROVIDER_ID, { downloadSource: PERSONAL_CLEAR_SOURCE })
             if (!result.ok) throw result.error
           },
           remove: async (code) => {

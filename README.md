@@ -1,6 +1,6 @@
 # dsh-tinyasr-voice
 
-DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随插件内置的 C worker 和 tinyasr.dll（TinyASR 0.2.0，API 11）完成；模型的扫描、下载和卸载由插件自带的 Python helper 和固定模型清单管理，不再依赖 tinyasr-kit。接入 DSH 官方的 **Voice input（语音输入）** 插件，实现离线语音输入。不需要 Docker，不需要 MCP，不需要云服务。
+DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随插件内置的 C worker 和 tinyasr.dll（TinyASR 0.2.0，API 11）完成；模型的扫描、下载和卸载由插件自带的 Python helper 和固定模型清单管理，不再依赖 tinyasr-kit。接入 DSH 官方的 **Voice input（语音输入）** 插件，实现离线语音输入。不需要 Docker，不需要 MCP，不需要云服务。插件还可以从你直接发送的消息中自动积累本机个人词库，用作下一次识别的上下文参考。
 
 ## 兼容性（请先读）
 
@@ -55,11 +55,22 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随�
 - 选“自动识别”：按停顿（默认约 0.5 秒以上）和约 8 秒的窗口切分录音，逐段在**已下载**的语言里判断语种并分别转写，因此**同一段录音可以在语言之间切换**（换语言后的一句建议至少 1.5 秒语音）。同一句话内混说（code-switching）不保证准确。
 - 自动识别的分段、判语种和逐段识别全部由内置 C worker 完成；Python 识别 worker 已移除。
 - 可用环境变量调整自动识别：`TINYASR_PAD_S`（默认 0.10）、`TINYASR_LANG_GAP_S`（默认 0.3，越小所需停顿越短）、`TINYASR_MIN_WINDOW_S`（默认 1.5）。
-- 排查自动识别时，可设置 `TINYASR_DEBUG=1`：自动识别 worker 会把每个候选窗口的范围、tinylid 判出的语种和置信度写到 stderr。插件本身不保存录音。
+- 排查识别时，可设置 `TINYASR_DEBUG=1`：两个 worker 都会把 context/beam 写到 stderr；自动识别 worker 还会把每个候选窗口的范围、tinylid 判出的语种和置信度写到 stderr。插件本身不保存录音。
 - **关于“中文被识别成英文”**（实测于 TinyASR 0.2.0；中文模型与 0.1.0 相同）：
   - 固定中文时不会切换语言或调用 tinylid，但中文模型本身允许中英混写：纯英文语音也会输出英文句子；噪声、耳语或含糊发音下，中文语音里也可能出现英文单词或拉丁字母片段（例如 −5 dB 噪声样音曾把“达摩院”识别成“法国人 CT”）。这是模型输出行为，插件无法靠语言选择避免。
   - 自动识别会按停顿逐窗口调用 tinylid。tinylid 需要足够的清晰语音才可靠（配套的 tinyasr-kit 0.1.0 文档建议至少约 3 秒）；很短、太小声、带噪或含糊的中文片段可能被判成另一个**已下载**的语言，于是同一段录音里出现中英文交替或其它语种的乱码。减少不需要的已下载语言可以缩小候选范围；固定选中文也能排除判语种造成的切换，但不能消除上面说的模型自身中英混写。
 
+## 个人词库（自动学习，默认开启）
+
+不需要手动维护词表：插件会从你直接发送的消息中自动积累个人词条，作为下一次 TinyASR 识别的上下文参考。它是本地词库加浅层上下文偏置（context biasing），不是训练、微调或更换模型；词库对所有会话全局共享（语音请求本身不带会话 id）。
+
+- **只学真人直接发送的消息**：监听 DSH 的 `session/event`，只处理带浏览器 prompt RPC 标识的 `user/message`，读取发出消息里的 text block。助手回复、工具输出、系统/技能注入、子代理、自动续跑、定时任务和没有 prompt 标识的附件引用都不会学习。当前只覆盖 DSH Web/Desktop 聊天框（包括语音输入回填后发送）；ACP/CLI 等不经过 prompt RPC 的直接消息暂不学习。启用时不回扫历史，只从启用后新发送的消息开始。
+- **提取什么**：英文技术标识和 CamelCase/全大写名称（如 `TinyASR`、`tinyasr_file_set_context`）、相邻大写词短语（如 `DeepSeek Harness`）、中文分词合并出的短语。规则会过滤 URL、邮箱、代码块、版本号、常见文件扩展名、停用词和通用工作词（例如“语音识别模型”“文件”“配置”）。技术名称通常首次出现就可用；普通英文词和中文词至少出现两次才传给识别。一条消息里多次出现同一个词只记一次。
+- **怎么用**：Host 把多词短语、CamelCase 名称和中文词作为 `tinyasr_file_set_context` 的 title，把从技术标识中拆出的词（例如 `models_worker.py` → `models`、`worker`）作为 description。TinyASR 会根据当前语言模型的 BPE 词表再做一次筛选/排序（最多保留 32 个候选）；只要存在可用上下文，固定语言和自动识别 worker 都用 beam 4 做完整上下文解码，否则保持 beam 1。后者更快；开启词库后可能多占一些 CPU、稍微变慢。
+- **只存词条**：默认文件 `%USERPROFILE%\.cache\tinyasr\personal-lexicon.json`，路径可用环境变量 `TINYASR_PERSONAL_FILE` 覆盖。只保存词条、类别、出现次数和首次/最近出现时间，不保存原始消息或录音；本地写失败不影响识别。文件过大或损坏时会忽略并从空词库继续。
+- **开关和清空**：插件详情页和 Voice input 详情页的 TinyASR 状态区都有“自动学习”开关与“清空词库”。也可以在 profile 配置里设 `personalLearning: false`。关闭后不再学习，也不会使用已有词库，但不会删除词条；清空只删除词库，不会关闭自动学习；清空后从空词库重新积累。
+- **效果和边界**：上下文偏置只能帮助模型更倾向你常用的名称，不能保证每句话都更准，也不能消除噪声、口音或自动识别对短句的语种误判。若历史消息里反复出现同一个错词，它也可能被学成常用词；清除词库或改用正确写法继续聊天即可。中文提取/过滤是启发式的，可能漏掉或留下不理想的中文短语。
+  - 本地合成音频示例（非真人录音）：不传词库时，中文模型把“秘塔搜索”听成“密塔搜索”、把“阶跃星辰”听成“监月星辰”；传入这两个名称作为上下文后，两处都被纠正。样例和断言在开发目录的 `dev/test_personal_native.mjs`。
 ## 可选配置
 
 在 profile 的 `cordis.patch.yml` 里给本插件行加 `config`；不配也能用（全部走默认值）：
@@ -72,21 +83,23 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随�
     # languages: [auto, zh, en]           # 只暴露部分语言（必须包含 auto）
     # noteFile: D:\...\README.md          # 可选：把“当前语音识别”状态块写到某个 Markdown 文件（作者自用功能，默认关闭）
     # nativeAutoModels: 1                  # 可选：自动识别最多缓存几个模型（1–4，默认 1；越大切换越快、内存越高；也可在插件界面直接选择）
+    # personalLearning: true                # 可选：个人词库自动学习与使用（默认 true；也可在插件界面切换）
 ```
 
 `noteFile` 是可选的本机提示功能：语音识别选 TinyASR 时在指定 Markdown 文件标题下插入状态块，切到其它识别服务或停用插件时自动移除。
 
-`python` 只用于模型管理 helper，不参与识别；模型清单、下载和校验都在插件内完成，不再依赖 `tinyasr-kit`。`nativeAutoModels` 只控制自动识别 C worker 的模型缓存上限（1–4，默认 1）：缓存 1 最省内存，频繁切换语种时设为 4 可以减少重新加载。它可在插件详情页或 Voice input 详情页的 TinyASR 状态区直接选择，保存后立即生效；没有保存过值时，可用环境变量 `TINYASR_NATIVE_AUTO_MODELS` 指定默认值。内置 C worker、DLL、tinylid 或所需模型文件缺失，或 C worker 运行失败时会直接报错，不再回退 Python。`TINYASR_THREADS` 可设置识别线程数（默认 `min(4, CPU数)`）。
+`python` 只用于模型管理 helper，不参与识别；模型清单、下载和校验都在插件内完成，不再依赖 `tinyasr-kit`。`nativeAutoModels` 只控制自动识别 C worker 的模型缓存上限（1–4，默认 1）：缓存 1 最省内存，频繁切换语种时设为 4 可以减少重新加载。它可在插件详情页或 Voice input 详情页的 TinyASR 状态区直接选择，保存后立即生效；没有保存过值时，可用环境变量 `TINYASR_NATIVE_AUTO_MODELS` 指定默认值。`personalLearning` 控制个人词库的自动学习和使用（默认开启）：关闭后不再学习、也不再传给识别，但不会删除已有词条；清空词库不会关闭自动学习。内置 C worker、DLL、tinylid 或所需模型文件缺失，或 C worker 运行失败时会直接报错，不再回退 Python。`TINYASR_THREADS` 可设置识别线程数（默认 `min(4, CPU数)`）。
 
 ## 隐私
 
 - 录音和识别都在本机完成，音频不会上传。除首次下载模型外，识别过程不需要联网。
-- 插件在本机做两件事：用内置 C worker 识别固定语言和自动识别，用 Python helper 扫描、下载或卸载模型。不启动服务器、不监听端口。
+- 插件在本机做三件事：用内置 C worker 识别固定语言和自动识别，用 Python helper 扫描、下载或卸载模型，用只读的 `session/event` 监听维护个人词库。个人词库只保存提取出的词条、次数和时间戳，不保存原始消息或录音，也不会上传；可关闭或清空。不启动服务器、不监听端口。
 
 ## 资源开销
 
 - **空闲时**：不常驻 Python 进程，也不把语音模型留在内存里；模型文件留在磁盘上。DSH 进程里只有语言状态、识别目录订阅和可选的 noteFile 状态块。
 - **每次录音**：Host 启动一个独立 worker 进程，识别完就退出并释放进程内存；识别时默认最多使用 4 个 CPU 线程。
+- **个人词库**：只保存小型 JSON 词表；Host 在每条真人消息到达时做一次本地提取和防抖写盘。存在可用词库上下文时，worker 使用 beam 4，CPU 会比 beam 1 高；没有可用词条时保持 beam 1。
 - **说明**：下面的内存和耗时数字主要来自 0.1.0 / API 10 时期与旧 Python worker 的对比；0.2.0 的 API 11 DLL 尚未重新测量。
 - **固定语言**：只把该语言的模型交给 C worker。实测中文 5.5 秒样音工作集峰值约 **91 MB**（旧 Python worker 约 132 MB），英文 2.2 秒约 **73 MB**（旧 Python worker 约 115 MB），识别文本与旧 Python worker 一致；不同语言、音频长度和 CPU 会有差异。
 - **自动识别（Windows x64）**：所有已下载语言作为候选，C worker 按段判语种后只加载该语言的模型；默认只缓存 1 个模型（`nativeAutoModels` 1–4）。实测 4 语混合 21.8 秒约 **100.6 MB**（旧 Python worker 约 254.3 MB），中英 12 秒混合约 **101.9 MB**（旧 Python worker 约 197.0 MB），只有一个候选时约 91 MB。模型用完按上限回收，进程退出后全部释放。
@@ -104,6 +117,7 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随�
 - 固定语言和自动识别都只使用随插件内置的 Windows x64 C worker；不支持其它平台，也没有 Python 识别回退。C worker、DLL、tinylid 或模型文件缺失/运行失败时会直接报错。模型扫描、下载和卸载仍需 Python 解释器（只用标准库，不再依赖 tinyasr-kit）。自动识别的模型缓存上限由 `nativeAutoModels` 控制（默认 1）。
 - 受 DSH `0.4.1-alpha.1` 语音输入界面限制，无法把未下载的语言选项置灰或禁用；本插件保留全部语言类别，但 provider 的就绪状态会按当前所选语言计算（识别服务为 TinyASR 且选中未下载的明确语言时不再显示已就绪，而是提示需要下载模型）。
 - 语音输入的“自动（推荐）”不会自动选中第三方 provider TinyASR，需要在“识别服务”里手动选择 TinyASR。
+- 个人词库是启发式提取和浅层上下文偏置，不是微调；不保证每句话都更准，可能漏掉或保留不理想的中文短语；只覆盖 DSH Web/Desktop 直接发送的消息，且不回扫历史。
 - 固定语言模式使用中文模型时仍可能输出英文（模型本身允许中英混写）；自动识别对短促、安静、含糊或带噪的中文片段可能判错语种。详见“语言与自动识别”一节。
 
 ## 卸载
@@ -117,8 +131,9 @@ DSH（DeepSeek Harness）的本地语音识别后端插件：语音识别由随�
 
 ## 文件结构
 
-- `index.js`：DSH Host 插件，向 `ctx.speechToText` 注册 `tinyasr-local`（显示名 TinyASR）；查询已下载模型、监听当前识别服务/语言并据此计算准备状态、按页面请求运行 `models_worker.py`（下载或卸载）、每次识别启动内置 C worker（Windows x64 固定语言或自动识别）。导出 `Config` schema，让 `nativeAutoModels` 成为可实时更新的 DSH 设置。已下载集合编码在 `info.languages` 中 `auto` 的位置（官方语言菜单按固定顺序渲染，因此显示不受影响）；固定语言只把该语言传给 worker，自动识别把全部已下载语言作为候选（模型按需加载，C 默认缓存 1 个，可用 nativeAutoModels 调至 4）
-- `client.js`：DSH Client 插件，注册到 `plugins.bundle.config`（插件详情页的“语音识别模型”列表，支持下载、取消、卸载模型和“自动识别的模型缓存”1–4 选择器）和 `plugins.detail.section`（官方 Voice input 详情页的“TinyASR 模型状态”，显示当前识别服务/语言、已下载集合和同一个缓存选择器），通过 `configForms` 保存 `nativeAutoModels`，通过现有 speech Remote 触发下载/卸载/取消/重新扫描，还可打开本插件的模型管理页
+- `index.js`：DSH Host 插件，向 `ctx.speechToText` 注册 `tinyasr-local`（显示名 TinyASR）；查询已下载模型、监听当前识别服务/语言并据此计算准备状态、按页面请求运行 `models_worker.py`（下载或卸载）、每次识别启动内置 C worker（Windows x64 固定语言或自动识别）。导出 `Config` schema，让 `nativeAutoModels` 和 `personalLearning` 成为可实时更新的 DSH 设置。监听 `session/event`，只从带浏览器 prompt 标识的真人 `user/message` 积累个人词库，识别前把词库作为 `TINYASR_CONTEXT_TITLE`/`TINYASR_CONTEXT_DESCRIPTION` 传给 C worker；provider 的 `info.personalLexicon` 暴露词条计数。已下载集合编码在 `info.languages` 中 `auto` 的位置（官方语言菜单按固定顺序渲染，因此显示不受影响）；固定语言只把该语言传给 worker，自动识别把全部已下载语言作为候选（模型按需加载，C 默认缓存 1 个，可用 nativeAutoModels 调至 4）
+- `client.js`：DSH Client 插件，注册到 `plugins.bundle.config`（插件详情页的“语音识别模型”列表，支持下载、取消、卸载模型、“自动识别的模型缓存”1–4 选择器，以及个人词库的自动学习开关、词条计数和清空入口）和 `plugins.detail.section`（官方 Voice input 详情页的“TinyASR 模型状态”，显示当前识别服务/语言、已下载集合、同一缓存选择器和同一套个人词库控件），通过 `configForms` 保存 `nativeAutoModels` 与 `personalLearning`，通过现有 speech Remote 触发下载/卸载/取消/重新扫描，还可打开本插件的模型管理页
+- `personal_lexicon.js`：只用 Node.js 标准库的本地个人词库：消息提取、去重计数、容量上限、上下文分段（多词短语/标识符拆词）、防抖原子写盘、清空和读取容错；只保存词条，不保存原始消息或录音
 - `models_worker.py`：只用 Python 标准库的模型管理 helper（`status` / `download <language>` / `remove <language>`）；读取 `models_manifest.json`，下载时校验 sha256，`status` 返回内置 DLL、VAD、tinylid、段落模型和已解析的模型路径
 - `models_manifest.json`：TinyASR 0.2.0 对应的固定模型清单（HF revision、下载大小、sha256、10 种界面语言到模型文件/语言代码的映射）
 - `native/`：Windows x64 固定语言/自动识别 C worker 的源码和可执行文件、内置 TinyASR 0.2.0 API 11 `tinyasr.dll`、构建记录 `tinyasr-build.json`、上游许可证、构建脚本和说明（见 `native/README.md`）

@@ -4,13 +4,21 @@ This directory contains two Windows x64 workers compiled from C and the bundled 
 
 - `win32-x64/tinyasr-worker.exe` — from `NativeWorker.c`; an explicit/fixed language only. It loads that one model and does not use `tinylid`.
 - `win32-x64/tinyasr-worker-auto.exe` — from `NativeAutoWorker.c`; automatic recognition. It ports the legacy Python worker's energy VAD, language windows, `tinylid_detect` calls, per-language model loading, and segmented text joining to C.
-- `win32-x64/tinyasr.dll` — TinyASR 0.2.0 with C API version 11, built from official upstream commit `1aeee83863b9fd795a8b994965d379735dfdab67` for 0.8.0.
+- `win32-x64/tinyasr.dll` — TinyASR 0.2.0 with C API version 11, built from official upstream commit `1aeee83863b9fd795a8b994965d379735dfdab67` for 0.8.0 and used unchanged in 0.9.0.
 - `LICENSE-tinyasr.txt` — the upstream Apache License 2.0 text for the bundled DLL and models.
 
 Both workers read a 16 kHz mono PCM16 WAV from stdin, use the `tinyasr.dll` C API (version 11), and print the same JSON shape as the legacy Python worker. They do not use Python, NumPy, or PyAV.
 
 `tinyasr.dll` is now bundled here. VAD, `tinylid.bin`, the paragraph model, and the speech models are **not bundled**; the Host gets their resolved paths from `models_worker.py status` and the speech models are downloaded from the pinned manifest when the user asks. Paths are read from `wmain` on the wide Windows command line and converted to UTF-8 for the C API; `TINYASR_DLL` is read with `GetEnvironmentVariableW`. Chinese and other Unicode paths work.
 
+## Personal vocabulary context
+
+The Host can pass the user's local personal vocabulary as UTF-8 environment text:
+
+- `TINYASR_CONTEXT_TITLE`
+- `TINYASR_CONTEXT_DESCRIPTION`
+
+Each worker reads both after loading the DLL. If either is nonempty, it calls `tinyasr_file_set_context(file, title_or_null, description_or_null, NULL, 0.0f)` after `tinyasr_file_new` and before pushing audio, and creates the file with beam 4 instead of beam 1. The fixed worker does this once; the auto worker stores the values and applies them to every per-language `transcribe_span`. With no context (both variables unset or empty), both workers keep the previous greedy/beam 1 behavior. `TINYASR_DEBUG=1` prints a `context=on|off beam=...` line for both workers.
 ## Usage
 
 Fixed language:
@@ -25,17 +33,17 @@ Automatic recognition:
 tinyasr-worker-auto.exe <vad.onnx> <tinylid.bin> <paragraph.tpar|-> <threads> <language> <model.tzf> [<language> <model.tzf> ...]
 ```
 
-`TINYASR_DLL` can point at `tinyasr.dll`; the Host sets it to the bundled file. In auto mode, `TINYASR_PAD_S`, `TINYASR_LANG_GAP_S`, and `TINYASR_MIN_WINDOW_S` adjust segmentation exactly like the legacy Python worker, and `TINYASR_MAX_MODELS` limits the number of cached language models (the worker's own default is 4). The plugin Host passes `TINYASR_MAX_MODELS=1` by default for lowest memory; setting `nativeAutoModels` to 2–4 keeps more models loaded to reduce reloading during frequent switches. `TINYASR_DEBUG=1` writes per-window language-identification diagnostics to stderr.
+`TINYASR_DLL` can point at `tinyasr.dll`; the Host sets it to the bundled file. In auto mode, `TINYASR_PAD_S`, `TINYASR_LANG_GAP_S`, and `TINYASR_MIN_WINDOW_S` adjust segmentation exactly like the legacy Python worker, and `TINYASR_MAX_MODELS` limits the number of cached language models (the worker's own default is 4). The plugin Host passes `TINYASR_MAX_MODELS=1` by default for lowest memory; setting `nativeAutoModels` to 2–4 keeps more models loaded to reduce reloading during frequent switches. The personal-vocabulary context variables above are optional and read as UTF-8; the Host sets them, but manual use is also supported. `TINYASR_DEBUG=1` writes the context/beam line plus per-window language-identification diagnostics (auto worker) to stderr.
 
 ## Bundled TinyASR DLL
 
-The bundled DLL was built from https://github.com/dkaraush/tinyasr at commit `1aeee83863b9fd795a8b994965d379735dfdab67` using the minimal Rust 1.101.0 `x86_64-pc-windows-gnu` toolchain:
+The bundled DLL was built from https://github.com/dkaraush/tinyasr at commit `1aeee83863b9fd795a8b994965d379735dfdab67` using Rust 1.101.0 `x86_64-pc-windows-msvc` with `RUSTFLAGS=-C target-feature=+crt-static`:
 
 ```text
 cargo rustc --release --lib --features c-api --crate-type cdylib
 ```
 
-The upstream crate has no third-party Rust dependencies. The 0.8.0 DLL was built with Rust 1.101.0 `x86_64-pc-windows-msvc` and `RUSTFLAGS=-C target-feature=+crt-static`; it is 1,565,184 bytes (SHA-256 `bfb6377e7ed5861d73b8eae1d6693c5aa4a99084ed17d8197ea6674a2df65e4a`), imports only Windows system DLLs (KERNEL32, ntdll, api-ms-win-core-synch-l1-2-0), and reports API version 11. Build provenance is recorded in `tinyasr-build.json`; the workflow run is https://github.com/mck156/dsh-tinyasr-voice/actions/runs/53321984436. For future versions, rebuild with MSVC, verify `tinyasr_version()`, and update the hash and provenance.
+The upstream crate has no third-party Rust dependencies. The DLL (built for 0.8.0 and used unchanged in 0.9.0) is 1,565,184 bytes (SHA-256 `bfb6377e7ed5861d73b8eae1d6693c5aa4a99084ed17d8197ea6674a2df65e4a`), imports only Windows system DLLs (KERNEL32, ntdll, api-ms-win-core-synch-l1-2-0), and reports API version 11. Build provenance is recorded in `tinyasr-build.json`; the workflow run is https://github.com/mck156/dsh-tinyasr-voice/actions/runs/53321984436. For future versions, rebuild with MSVC, verify `tinyasr_version()`, and update the hash and provenance.
 
 ## Rebuild workers
 

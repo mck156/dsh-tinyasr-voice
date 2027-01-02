@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { cpus } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createPersonalLexicon } from './personal_lexicon.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const MODELS_WORKER = join(HERE, 'models_worker.py')
@@ -14,6 +15,7 @@ const NATIVE_PLATFORM = process.platform === 'win32' && process.arch === 'x64'
 const PROVIDER_ID = 'tinyasr-local'
 const ALL_LANGUAGES = ['zh', 'en', 'yue', 'ja', 'ko', 'es', 'fr', 'de', 'ru', 'pt']
 const MAX_UPLOAD_BYTES = 32 * 1024 * 1024
+const PERSONAL_CLEAR_SOURCE = 'personal-clear'
 const TIMEOUT_MS = 300_000
 const STATUS_TIMEOUT_MS = 120_000
 const DOWNLOAD_TIMEOUT_MS = 30 * 60 * 1000
@@ -45,6 +47,7 @@ export const Config = z.object({
   languages: z.array(z.string()).default([]),
   noteFile: z.string().default(''),
   nativeAutoModels: z.natural().min(1).max(4).default(DEFAULT_NATIVE_AUTO_MODELS).volatile(),
+  personalLearning: z.boolean().default(true).volatile(),
 })
 
 function stripStatus(text) {
@@ -235,12 +238,18 @@ export function apply(ctx, config = {}) {
   const noteFile = typeof config.noteFile === 'string' ? config.noteFile.trim() : ''
   const requested = Array.isArray(config.languages) && config.languages.length ? config.languages : ALL_LANGUAGES
   const offered = [...new Set(requested.filter((code) => typeof code === 'string' && ALL_LANGUAGES.includes(code)))]
+  const hostEnv = { ...process.env }
+  // Context is owned by the Host so disabling the vocabulary cannot leak inherited values.
+  delete hostEnv.TINYASR_CONTEXT_TITLE
+  delete hostEnv.TINYASR_CONTEXT_DESCRIPTION
   const childEnv = {
-    ...process.env,
+    ...hostEnv,
     ...(modelDir ? { TINYASR_MODEL_DIR: modelDir } : {}),
     PYTHONIOENCODING: 'utf-8',
     PYTHONUTF8: '1',
   }
+  const personal = createPersonalLexicon()
+  let registeredInfo = null
 
   let downloaded = []
   let nativeInfo = null
@@ -262,6 +271,43 @@ export function apply(ctx, config = {}) {
   function setPreparation(state) {
     prepState = state
     publishPreparation()
+  }
+
+  function personalLearningEnabled() {
+    const value = config.personalLearning
+    if (value && typeof value.get === 'function') return value.get() !== false
+    return value !== false
+  }
+
+  function personalStatus() {
+    return personal.snapshot()
+  }
+
+  // Publishing the unchanged preparation state is enough to make the official
+  // speech catalog re-read provider.info (which carries the vocabulary counts).
+  function publishPersonalStatus() {
+    if (!registeredInfo) return
+    registeredInfo.personalLexicon = personalStatus()
+    publishPreparation()
+  }
+
+  function handleSessionEvent(session, event) {
+    if (disposed) return
+    if (!event || event.type !== 'user/message') return
+    if (session && session.header && session.header.origin === 'subagent') return
+    const data = event.data
+    if (!data || !data.source || data.source.kind !== 'user') return
+    // A browser prompt echoes its prompt RPC identity. Automated goal/attachment
+    // follow-ups use source.kind 'user' without that identity, so they are skipped.
+    if (typeof data.source.rpcId !== 'string' || !data.source.rpcId) return
+    if (!personalLearningEnabled()) return
+    const content = Array.isArray(data.content) ? data.content : []
+    const text = content
+      .filter((block) => block && block.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text)
+      .join('\n')
+    if (!text.trim()) return
+    if (personal.learn(text) > 0) publishPersonalStatus()
   }
 
   // DSH's provider view has no per-language availability field. The official Voice input language
@@ -374,21 +420,24 @@ export function apply(ctx, config = {}) {
   }
 
   function buildProvider() {
-    return {
-      info: {
-        id: PROVIDER_ID,
-        name: 'TinyASR',
-        location: 'host-local',
-        languages: encodeLanguages(),
-        setupEstimate: {
-          // The official Voice input UI always formats this as GB. Round decimal byte values
-          // keep its display to 0.5 GB / 0.25 GB instead of long binary-derived decimals.
-          recommendedDiskBytes: 500_000_000,
-          expectedMemoryBytes: 250_000_000,
-          minimumMinutes: 1,
-          maximumMinutes: 30,
-        },
+    const info = {
+      id: PROVIDER_ID,
+      name: 'TinyASR',
+      location: 'host-local',
+      languages: encodeLanguages(),
+      personalLexicon: personalStatus(),
+      setupEstimate: {
+        // The official Voice input UI always formats this as GB. Round decimal byte values
+        // keep its display to 0.5 GB / 0.25 GB instead of long binary-derived decimals.
+        recommendedDiskBytes: 500_000_000,
+        expectedMemoryBytes: 250_000_000,
+        minimumMinutes: 1,
+        maximumMinutes: 30,
       },
+    }
+    registeredInfo = info
+    return {
+      info,
       preparation: {
         snapshot: () => ({ ...prepState }),
         subscribe(listener) {
@@ -396,6 +445,15 @@ export function apply(ctx, config = {}) {
           return () => prepListeners.delete(listener)
         },
         prepare(options) {
+          if (options && options.downloadSource === PERSONAL_CLEAR_SOURCE) {
+            try {
+              personal.clear()
+              publishPersonalStatus()
+            } catch (error) {
+              console.warn('[tinyasr-speech] personal lexicon clear failed:', error instanceof Error ? error.message : String(error))
+            }
+            return
+          }
           void startPreparation(options).catch(async (error) => {
             if (!disposed) await failPreparation(error instanceof Error ? error.message : String(error))
           })
@@ -418,7 +476,11 @@ export function apply(ctx, config = {}) {
         const started = Date.now()
         const audio = Buffer.from(input.audio.buffer, input.audio.byteOffset, input.audio.byteLength)
         const native = input.language === 'auto' ? nativeAutoInvocation() : nativeInvocation(input.language)
-        const result = await runTranscription(native.executable, native.args, { ...childEnv, ...native.env }, audio, signal)
+        const personalContext = personalLearningEnabled() ? personal.context() : { title: '', description: '' }
+        const contextEnv = {}
+        if (personalContext.title) contextEnv.TINYASR_CONTEXT_TITLE = personalContext.title
+        if (personalContext.description) contextEnv.TINYASR_CONTEXT_DESCRIPTION = personalContext.description
+        const result = await runTranscription(native.executable, native.args, { ...childEnv, ...native.env, ...contextEnv }, audio, signal)
         return { ...result, inferenceSeconds: (Date.now() - started) / 1000 }
       },
     }
@@ -561,6 +623,7 @@ export function apply(ctx, config = {}) {
     await task
   }
   ctx.effect(() => {
+    const offSession = typeof ctx.on === 'function' ? ctx.on('session/event', handleSessionEvent) : () => {}
     unregister = ctx.speechToText.register(buildProvider())
     const lifetime = new AbortController()
     void (async () => {
@@ -586,6 +649,8 @@ export function apply(ctx, config = {}) {
     })()
     return async () => {
       disposed = true
+      if (typeof offSession === 'function') offSession()
+      personal.dispose()
       lifetime.abort()
       if (activeDownload) {
         try { activeDownload.controller.abort(new Error('Plugin disposed')) } catch {}
@@ -594,6 +659,7 @@ export function apply(ctx, config = {}) {
       unregister = null
       if (old) await old()
       if (noteFile) clearStatusNote(noteFile)
+      registeredInfo = null
     }
   })
 }
