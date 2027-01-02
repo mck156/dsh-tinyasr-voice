@@ -413,7 +413,6 @@ export function apply(ctx, config = {}) {
     curatorQueue = curatorQueue.then(async () => {
       try {
         if (disposed || job.epoch !== curatorEpoch || !personalCuratorEnabled() || !personalLearningEnabled()) return
-        if (!personal.referencesText(job.userText)) return
         await runCuratorJob(job, job.epoch)
       } catch (error) {
         if (!disposed) console.warn('[tinyasr-speech] vocabulary curator failed:', error instanceof Error ? error.message : String(error))
@@ -429,7 +428,6 @@ export function apply(ctx, config = {}) {
     const llm = serviceOf('llm')
     if (!llm) return
     if (disposed || epoch !== curatorEpoch || !personalCuratorEnabled() || !personalLearningEnabled()) return
-    if (!personal.referencesText(job.userText)) return
     const request = buildCuratorRequest({
       userText: job.userText, assistantText: job.assistantText, lexicon: personal.exportData(),
     })
