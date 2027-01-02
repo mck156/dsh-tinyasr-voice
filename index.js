@@ -32,7 +32,6 @@ const VOCABULARY_TASK = {
   },
   defaultModel: 'auxiliary',
   defaultEffort: 'lowest',
-  notice: 'sessionLog',
 }
 const CURATOR_TIMEOUT_MS = 45_000
 const CURATOR_MAX_BACKLOG = 8
